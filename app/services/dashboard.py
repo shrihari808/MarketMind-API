@@ -11,7 +11,7 @@ from typing import Optional, Dict, Any, List
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from app.core.config import get_settings
-from app.core.database import async_session_factory, DashboardCacheRecord
+from app.core.database import async_session_factory, DashboardCacheRecord, utcnow_naive
 from app.core.logging import logger
 from app.domain.interfaces.llm import LLMClient
 from app.domain.interfaces.market import MarketDataClient
@@ -216,12 +216,12 @@ class MarketDashboardService:
 
                 if record:
                     record.data_json = data_str
-                    record.updated_at = datetime.utcnow()
+                    record.updated_at = utcnow_naive()
                 else:
                     record = DashboardCacheRecord(
                         country=country_code,
                         data_json=data_str,
-                        updated_at=datetime.utcnow()
+                        updated_at=utcnow_naive()
                     )
                     session.add(record)
 
@@ -272,7 +272,7 @@ class MarketDashboardService:
 
         # Step 2: Evaluate Cache Freshness
         if cached_record and cached_record.data_json:
-            now_utc = datetime.utcnow()
+            now_utc = utcnow_naive()
             record_age_seconds = (now_utc - cached_record.updated_at).total_seconds()
             cached_data = json.loads(cached_record.data_json)
             cached_indices = cached_data.get("indices", [])

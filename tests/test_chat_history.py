@@ -4,7 +4,13 @@ Tests message saving, session listing, context formatting, client isolation, and
 """
 
 import pytest
-from app.core.database import async_session_factory
+from datetime import datetime
+from app.core.database import (
+    async_session_factory,
+    ChatMessageRecord,
+    DashboardCacheRecord,
+    utcnow_naive,
+)
 from app.domain.schemas.rag import SourceCitation
 from app.services.chat_history import ChatHistoryService
 
@@ -111,3 +117,24 @@ async def test_client_id_session_isolation():
         finally:
             await ChatHistoryService.delete_session(db, client_id=client_a, session_id=shared_session_name)
             await ChatHistoryService.delete_session(db, client_id=client_b, session_id=shared_session_name)
+
+
+def test_timestamp_column_defaults_are_naive_for_asyncpg():
+    """
+    Regression test: SQLAlchemy DateTime(timezone=False) compiles to PostgreSQL
+    TIMESTAMP WITHOUT TIME ZONE, which asyncpg rejects if given an offset-aware datetime.
+    Ensure all ORM timestamp defaults return timezone-naive UTC datetimes.
+    """
+    now = utcnow_naive()
+    assert isinstance(now, datetime)
+    assert now.tzinfo is None
+
+    for model, col_name in (
+        (ChatMessageRecord, "created_at"),
+        (DashboardCacheRecord, "updated_at"),
+    ):
+        col = model.__table__.columns[col_name]
+        assert col.type.timezone is False
+        default_val = col.default.arg(None)
+        assert isinstance(default_val, datetime)
+        assert default_val.tzinfo is None

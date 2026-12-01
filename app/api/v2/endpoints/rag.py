@@ -17,6 +17,7 @@ from app.api.deps import (
     get_document_rag_service,
     get_reddit_rag_service,
 )
+from app.core.logging import logger
 from app.services.web_rag import WebRAGService
 from app.services.document_rag import DocumentRAGService
 from app.services.reddit_rag import RedditRAGService
@@ -110,7 +111,10 @@ async def web_rag_endpoint(
                             tokens=token_count
                         )
                 except Exception:
-                    pass
+                    logger.exception(
+                        f"[ChatHistory] Failed to persist streamed chat turn "
+                        f"(client={client_id[:8]}..., session={session_id[:8]}...)"
+                    )
 
         return StreamingResponse(
             event_generator(),
@@ -143,7 +147,10 @@ async def web_rag_endpoint(
                 content=result.answer, sources=result.sources, tokens=result.tokens_used
             )
         except Exception:
-            pass
+            logger.exception(
+                f"[ChatHistory] Failed to persist non-streamed chat turn "
+                f"(client={client_id[:8]}..., session={session_id[:8]}...)"
+            )
 
     return result
 

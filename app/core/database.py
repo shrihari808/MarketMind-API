@@ -87,6 +87,15 @@ class Base(DeclarativeBase):
     pass
 
 
+def utcnow_naive() -> datetime:
+    """
+    Returns the current UTC timestamp as a timezone-naive datetime.
+    PostgreSQL TIMESTAMP WITHOUT TIME ZONE columns (SQLAlchemy DateTime with timezone=False)
+    reject timezone-aware datetimes under asyncpg with DataError.
+    """
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 class ChatMessageRecord(Base):
     """
     Persistent storage for multi-turn user/AI chat conversations,
@@ -101,7 +110,7 @@ class ChatMessageRecord(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     sources_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     tokens: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
 
 
 class DashboardCacheRecord(Base):
@@ -111,7 +120,7 @@ class DashboardCacheRecord(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     country: Mapped[str] = mapped_column(String(10), unique=True, index=True, nullable=False)
     data_json: Mapped[str] = mapped_column(Text, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
