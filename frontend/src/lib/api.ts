@@ -9,7 +9,7 @@ import {
   ChatMessageItem,
   RedditSentimentReport,
   DeepResearchReport,
-  HealthStatusResponse
+  HealthStatusResponse,
 } from '../types/api';
 
 const RAW_API_BASE = import.meta.env.VITE_API_BASE_URL || '';
@@ -34,8 +34,8 @@ export class ApiError extends Error {
 
 async function request<T>(endpoint: string, options: RequestInit = {}, clientId?: string): Promise<T> {
   const headers: Record<string, string> = {
-    'Accept': 'application/json',
-    ...(options.headers as Record<string, string> || {}),
+    Accept: 'application/json',
+    ...((options.headers as Record<string, string>) || {}),
   };
 
   if (clientId) {
@@ -64,11 +64,62 @@ async function request<T>(endpoint: string, options: RequestInit = {}, clientId?
   return response.json() as Promise<T>;
 }
 
+function toFiniteNumber(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function normalizeQuote(rawQuote: any, fallbackTicker: string, fallbackName?: string): StockQuote | null {
+  if (!rawQuote || typeof rawQuote !== 'object') return null;
+
+  const ticker = rawQuote.ticker || rawQuote.symbol || fallbackTicker;
+  const resolvedName =
+    rawQuote.company_name ||
+    rawQuote.name ||
+    fallbackName ||
+    ticker;
+  const resolvedPrice =
+    toFiniteNumber(rawQuote.current_price) ??
+    toFiniteNumber(rawQuote.price) ??
+    0;
+
+  return {
+    ticker,
+    name: resolvedName,
+    company_name: resolvedName,
+    price: resolvedPrice,
+    current_price: resolvedPrice,
+    change: toFiniteNumber(rawQuote.change) ?? 0,
+    change_percent: toFiniteNumber(rawQuote.change_percent) ?? 0,
+    currency: rawQuote.currency || (ticker.endsWith('.NS') || ticker.endsWith('.BO') ? 'INR' : 'USD'),
+    market_cap: toFiniteNumber(rawQuote.market_cap),
+    pe_ratio: toFiniteNumber(rawQuote.pe_ratio),
+    volume: toFiniteNumber(rawQuote.volume),
+    day_high: toFiniteNumber(rawQuote.day_high),
+    day_low: toFiniteNumber(rawQuote.day_low),
+    year_high: toFiniteNumber(rawQuote.year_high),
+    year_low: toFiniteNumber(rawQuote.year_low),
+    timestamp: rawQuote.timestamp,
+  };
+}
+
 export const api = {
   // --- Market Dashboard ---
-  getDashboard: async (country: string = 'IN', forceRefresh: boolean = false, clientId?: string): Promise<MarketDashboardResponse> => {
+  getDashboard: async (
+    country: string = 'IN',
+    forceRefresh: boolean = false,
+    clientId?: string
+  ): Promise<MarketDashboardResponse> => {
     const refreshParam = forceRefresh ? '&force_refresh=true' : '';
-    const raw = await request<any>(`/api/v2/dashboard?country=${encodeURIComponent(country)}${refreshParam}`, {}, clientId);
+    const raw = await request<any>(
+      `/api/v2/dashboard?country=${encodeURIComponent(country)}${refreshParam}`,
+      {},
+      clientId
+    );
     const snapshot = raw?.data || raw || {};
     const isIndia = (snapshot?.country || country).toUpperCase() === 'IN';
     const currency = isIndia ? 'INR' : 'USD';
@@ -76,9 +127,9 @@ export const api = {
     const indices: MarketIndexQuote[] = (snapshot?.indices || []).map((idx: any) => ({
       ticker: idx.symbol || idx.ticker || '',
       name: idx.name || idx.symbol || '',
-      price: typeof idx.price === 'number' ? idx.price : parseFloat(idx.price) || 0,
-      change: typeof idx.change === 'number' ? idx.change : parseFloat(idx.change) || 0,
-      change_percent: typeof idx.change_percent === 'number' ? idx.change_percent : parseFloat(idx.change_percent) || 0,
+      price: toFiniteNumber(idx.price) ?? 0,
+      change: toFiniteNumber(idx.change) ?? 0,
+      change_percent: toFiniteNumber(idx.change_percent) ?? 0,
       currency: idx.currency || currency,
     }));
 
@@ -86,11 +137,11 @@ export const api = {
       (list || []).map((item: any) => ({
         ticker: item.ticker || item.symbol || '',
         name: item.name || item.company_name || item.ticker || '',
-        price: typeof item.price === 'number' ? item.price : parseFloat(item.price) || 0,
-        change: typeof item.change === 'number' ? item.change : parseFloat(item.change) || 0,
-        change_percent: typeof item.change_percent === 'number' ? item.change_percent : parseFloat(item.change_percent) || 0,
+        price: toFiniteNumber(item.price ?? item.current_price) ?? 0,
+        change: toFiniteNumber(item.change) ?? 0,
+        change_percent: toFiniteNumber(item.change_percent) ?? 0,
         currency: item.currency || currency,
-        volume: item.volume ?? null,
+        volume: toFiniteNumber(item.volume),
       }));
 
     const prompt_suggestions: PromptSuggestion[] = (snapshot?.prompt_suggestions || [])
@@ -112,12 +163,47 @@ export const api = {
     };
   },
 
-  // --- Stocks & Fundamentals ---
-  getStockProfile: (ticker: string, clientId?: string) =>
-    request<ConsolidatedStockProfile>(`/api/v2/stocks/${encodeURIComponent(ticker)}`, {}, clientId),
+  // --- Stocks & Fundamentals (Normalized against backend StockQuote / StockFundamentals schemas) ---
+  getStockProfile: async (ticker: string, clientId?: string): Promise<ConsolidatedStockProfile> => {
+    const raw = await request<any>(`/api/v2/stocks/${encodeURIComponent(ticker)}`, {}, clientId);
+    const resolvedTicker = raw?.ticker || ticker.toUpperCase();
+    const rawFunds = raw?.fundamentals || null;
+    const quote = normalizeQuote(raw?.quote, resolvedTicker, rawFunds?.company_name);
 
-  getStockQuote: (ticker: string, clientId?: string) =>
-    request<StockQuote>(`/api/v2/stocks/${encodeURIComponent(ticker)}/quote`, {}, clientId),
+    const fundamentals: FinancialFundamentals | null = rawFunds
+      ? {
+          ticker: rawFunds.ticker || resolvedTicker,
+          company_name: rawFunds.company_name || quote?.name,
+          pe_ratio: toFiniteNumber(rawFunds.pe_ratio) ?? quote?.pe_ratio ?? null,
+          pb_ratio: toFiniteNumber(rawFunds.pb_ratio),
+          market_cap: toFiniteNumber(rawFunds.market_cap) ?? quote?.market_cap ?? null,
+          eps: toFiniteNumber(rawFunds.eps),
+          roe: toFiniteNumber(rawFunds.roe),
+          debt_to_equity: toFiniteNumber(rawFunds.debt_to_equity),
+          dividend_yield: toFiniteNumber(rawFunds.dividend_yield),
+          revenue: toFiniteNumber(rawFunds.revenue),
+          net_income: toFiniteNumber(rawFunds.net_income),
+          revenue_growth: toFiniteNumber(rawFunds.revenue_growth),
+          free_cash_flow: toFiniteNumber(rawFunds.free_cash_flow),
+          ebitda: toFiniteNumber(rawFunds.ebitda),
+          currency: rawFunds.currency || quote?.currency || null,
+          sector: rawFunds.sector || null,
+          industry: rawFunds.industry || null,
+          description: rawFunds.description || null,
+        }
+      : null;
+
+    return {
+      ticker: resolvedTicker,
+      quote,
+      fundamentals,
+    };
+  },
+
+  getStockQuote: async (ticker: string, clientId?: string): Promise<StockQuote> => {
+    const raw = await request<any>(`/api/v2/stocks/${encodeURIComponent(ticker)}/quote`, {}, clientId);
+    return normalizeQuote(raw, ticker.toUpperCase()) as StockQuote;
+  },
 
   getStockFundamentals: (ticker: string, clientId?: string) =>
     request<FinancialFundamentals>(`/api/v2/stocks/${encodeURIComponent(ticker)}/fundamentals`, {}, clientId),
@@ -134,30 +220,64 @@ export const api = {
   },
 
   deleteSession: (sessionId: string, clientId: string) =>
-    request<{ success: boolean; message: string }>(`/api/v2/chat/sessions/${encodeURIComponent(sessionId)}`, {
-      method: 'DELETE',
-    }, clientId),
+    request<{ success: boolean; message: string }>(
+      `/api/v2/chat/sessions/${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE' },
+      clientId
+    ),
 
   // --- Reddit Sentiment ---
   getRedditSentiment: (topic: string, clientId?: string) =>
-    request<RedditSentimentReport>('/api/v2/rag/reddit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topic }),
-    }, clientId),
+    request<RedditSentimentReport>(
+      '/api/v2/rag/reddit',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic }),
+      },
+      clientId
+    ),
 
-  // --- Deep Equity Research ---
-  generateResearchReport: (ticker: string, country: string = 'IN', sectionBySection: boolean = false, clientId?: string) =>
-    request<DeepResearchReport>('/api/v2/research', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ company_name: ticker, ticker, country, section_by_section: sectionBySection }),
-    }, clientId),
+  // --- Deep Equity Research (Normalized against backend DeepResearchResult schema) ---
+  generateResearchReport: async (
+    ticker: string,
+    country: string = 'IN',
+    sectionBySection: boolean = false,
+    clientId?: string
+  ): Promise<DeepResearchReport> => {
+    const raw = await request<any>(
+      '/api/v2/research',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ company_name: ticker, ticker, country, section_by_section: sectionBySection }),
+      },
+      clientId
+    );
 
-  downloadResearchPdf: async (ticker: string, country: string = 'IN', sectionBySection: boolean = false, clientId?: string) => {
+    return {
+      ticker: raw?.ticker || ticker.toUpperCase(),
+      company_name: raw?.company_name || raw?.ticker || ticker.toUpperCase(),
+      country: raw?.country || country,
+      generated_at: raw?.generated_at || raw?.created_at || new Date().toISOString(),
+      report_markdown: raw?.report_markdown || raw?.markdown_report || raw?.executive_summary || '',
+      executive_summary: raw?.executive_summary || '',
+      recommendation: raw?.recommendation || null,
+      sources: Array.isArray(raw?.sources) ? raw.sources : [],
+      pdf_available: Boolean(raw?.pdf_available ?? true),
+      sections: raw?.sections,
+    };
+  },
+
+  downloadResearchPdf: async (
+    ticker: string,
+    country: string = 'IN',
+    sectionBySection: boolean = false,
+    clientId?: string
+  ) => {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'Accept': 'application/pdf',
+      Accept: 'application/pdf',
     };
     if (clientId) headers['X-Client-ID'] = clientId;
 
@@ -168,7 +288,14 @@ export const api = {
     });
 
     if (!response.ok) {
-      throw new Error(`Failed to generate PDF: ${response.statusText}`);
+      let detail = response.statusText;
+      try {
+        const err = await response.json();
+        detail = err.detail || err.error || detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(`Failed to generate PDF: ${detail}`);
     }
 
     const blob = await response.blob();
@@ -183,8 +310,7 @@ export const api = {
   },
 
   // --- System Health & Rate Limiter Control ---
-  getHealth: () =>
-    request<HealthStatusResponse>('/api/v2/health'),
+  getHealth: () => request<HealthStatusResponse>('/api/v2/health'),
 
   getRateLimitStatus: () =>
     request<{

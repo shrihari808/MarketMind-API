@@ -21,7 +21,7 @@ export const CountryFlag: React.FC<CountryFlagProps> = ({
     return (
       <svg
         viewBox="0 0 640 480"
-        className={`inline-block shrink-0 rounded-[2px] shadow-xs border border-white/10 ${className}`}
+        className={`inline-block shrink-0 rounded-[2px] shadow-sm border border-white/10 ${className}`}
         aria-label="Flag of India"
       >
         <title>{title || 'India'}</title>
@@ -53,7 +53,7 @@ export const CountryFlag: React.FC<CountryFlagProps> = ({
     return (
       <svg
         viewBox="0 0 741 390"
-        className={`inline-block shrink-0 rounded-[2px] shadow-xs border border-white/10 ${className}`}
+        className={`inline-block shrink-0 rounded-[2px] shadow-sm border border-white/10 ${className}`}
         aria-label="Flag of United States"
       >
         <title>{title || 'United States'}</title>

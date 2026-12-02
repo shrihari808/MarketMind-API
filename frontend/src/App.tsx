@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { Omnibar } from './components/omnibar/Omnibar';
@@ -37,25 +37,28 @@ export function App() {
   const { clientId } = useClientIdentity();
   const [country, setCountry] = useState<'IN' | 'US'>('IN');
 
-  // 2. Active View State ('dashboard' is the landing view)
+  // 2. Active View State
   const [activeView, setActiveView] = useState<string>('dashboard');
+  const [omnibarFocusTrigger, setOmnibarFocusTrigger] = useState(0);
 
   // 3. Responsive Sidebar State
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   // 4. Market Dashboard State
-  const [dashboardData, setDashboardData] = useState<MarketDashboardResponse | null>(() => getCachedDashboard('IN'));
+  const [dashboardData, setDashboardData] = useState<MarketDashboardResponse | null>(() =>
+    getCachedDashboard('IN')
+  );
   const [isDashboardLoading, setIsDashboardLoading] = useState(false);
 
   // Cold Start Detection State
   const [isColdStarting, setIsColdStarting] = useState(false);
   const [coldStartSeconds, setColdStartSeconds] = useState(0);
   const [isBackendConnected, setIsBackendConnected] = useState(false);
-  const isBackendConnectedRef = React.useRef(false);
-  const retryTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const coldStartTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const elapsedIntervalRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+  const isBackendConnectedRef = useRef(false);
+  const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const coldStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const elapsedIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const markBackendConnected = useCallback(() => {
     isBackendConnectedRef.current = true;
@@ -71,8 +74,9 @@ export function App() {
   const [activeSessionId, setActiveSessionId] = useState<string>(() => `session-${Date.now()}`);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
 
-  // 6. Stock Inspector target ticker
-  const [inspectedTicker, setInspectedTicker] = useState('RELIANCE.NS');
+  // 6. Stock Inspector target ticker + selection nonce so re-clicking triggers load
+  const [inspectedTicker, setInspectedTicker] = useState<string>('');
+  const [tickerSelectionNonce, setTickerSelectionNonce] = useState(0);
 
   // 7. SSE Streaming Hook for Web RAG
   const {
@@ -85,33 +89,78 @@ export function App() {
     stopStreaming,
   } = useSSEStream(clientId);
 
-  const loadDashboardRef = React.useRef<(targetCountry?: 'IN' | 'US', forceRefresh?: boolean) => Promise<void>>(() => Promise.resolve());
+  const loadDashboardRef = useRef<
+    (targetCountry?: 'IN' | 'US', forceRefresh?: boolean) => Promise<void>
+  >(() => Promise.resolve());
+
+  // --- Progressive View Transition Helper with Accessible Focus Routing ---
+  const navigateToView = useCallback((nextView: string, afterUpdate?: () => void) => {
+    const apply = () => {
+      setActiveView(nextView);
+      afterUpdate?.();
+    };
+
+    const routeFocus = () => {
+      requestAnimationFrame(() => {
+        const heading = document.querySelector<HTMLElement>('[data-view-heading]');
+        heading?.focus({ preventScroll: true });
+      });
+    };
+
+    const doc = document as Document & {
+      startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+    };
+
+    if (typeof doc.startViewTransition === 'function') {
+      const transition = doc.startViewTransition(apply);
+      transition.finished.finally(routeFocus);
+    } else {
+      apply();
+      routeFocus();
+    }
+  }, []);
+
+  // --- Global Keyboard Shortcut: ⌘K / Ctrl+K jumps to AI Chat ---
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        navigateToView('chat', () => {
+          setOmnibarFocusTrigger((n) => n + 1);
+        });
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [navigateToView]);
 
   // --- Fetch Dashboard Data ---
-  const loadDashboard = useCallback(async (targetCountry: 'IN' | 'US' = country, forceRefresh: boolean = false) => {
-    setIsDashboardLoading(true);
-    try {
-      const data = await api.getDashboard(targetCountry, forceRefresh, clientId);
-      setDashboardData(data);
+  const loadDashboard = useCallback(
+    async (targetCountry: 'IN' | 'US' = country, forceRefresh: boolean = false) => {
+      setIsDashboardLoading(true);
       try {
-        localStorage.setItem(`${CACHE_KEY_PREFIX}${targetCountry}`, JSON.stringify(data));
-      } catch {
-        // ignore storage errors
+        const data = await api.getDashboard(targetCountry, forceRefresh, clientId);
+        setDashboardData(data);
+        try {
+          localStorage.setItem(`${CACHE_KEY_PREFIX}${targetCountry}`, JSON.stringify(data));
+        } catch {
+          // ignore storage errors
+        }
+        markBackendConnected();
+      } catch (err) {
+        console.error('Failed to load dashboard:', err);
+        if (!isBackendConnectedRef.current) {
+          if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
+          retryTimeoutRef.current = setTimeout(() => {
+            loadDashboardRef.current(targetCountry, false);
+          }, 5000);
+        }
+      } finally {
+        setIsDashboardLoading(false);
       }
-      markBackendConnected();
-    } catch (err) {
-      console.error('Failed to load dashboard:', err);
-      // Auto-retry after 5s if backend is still booting from cold sleep
-      if (!isBackendConnectedRef.current) {
-        if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
-        retryTimeoutRef.current = setTimeout(() => {
-          loadDashboardRef.current(targetCountry, false);
-        }, 5000);
-      }
-    } finally {
-      setIsDashboardLoading(false);
-    }
-  }, [country, clientId, markBackendConnected]);
+    },
+    [country, clientId, markBackendConnected]
+  );
 
   useEffect(() => {
     loadDashboardRef.current = loadDashboard;
@@ -119,7 +168,6 @@ export function App() {
 
   // Initial Cold Start Probe & Elapsed Timer
   useEffect(() => {
-    // If not responded within 2.5s, activate cold start indicator
     coldStartTimerRef.current = setTimeout(() => {
       if (!isBackendConnectedRef.current) {
         setIsColdStarting(true);
@@ -129,8 +177,8 @@ export function App() {
       }
     }, 2500);
 
-    // Fast health ping alongside dashboard call
-    api.getHealth()
+    api
+      .getHealth()
       .then(() => {
         markBackendConnected();
       })
@@ -174,17 +222,15 @@ export function App() {
   const handleSelectCountry = (newCountry: 'IN' | 'US') => {
     setCountry(newCountry);
     const cached = getCachedDashboard(newCountry);
-    if (cached) {
-      setDashboardData(cached);
-    }
+    setDashboardData(cached);
     loadDashboard(newCountry);
   };
 
-  // --- Handle Typed Prompt Submission from Omnibar (Stays in active chat) ---
+  // --- Handle Typed Prompt Submission from Omnibar ---
   const handleSubmitPrompt = (promptText: string) => {
     if (!promptText.trim()) return;
 
-    setActiveView('chat');
+    navigateToView('chat');
 
     const userTurn: ChatMessageItem = {
       role: 'user',
@@ -197,7 +243,7 @@ export function App() {
       endpoint: '/api/v2/rag/web',
       body: {
         query: promptText,
-        country: country,
+        country,
         session_id: activeSessionId,
       },
       onComplete: (fullText: string, finalSources: SourceCitation[]) => {
@@ -213,13 +259,15 @@ export function App() {
     });
   };
 
-  // --- Handle Suggested Prompt Click (Spawns a brand new chat session) ---
+  // --- Handle Suggested Prompt Click (Spawns a fresh chat session) ---
   const handleSuggestedPrompt = (promptText: string) => {
     if (!promptText.trim()) return;
 
+    if (isStreaming) stopStreaming();
+
     const newId = `session-${Date.now()}`;
     setActiveSessionId(newId);
-    setActiveView('chat');
+    navigateToView('chat');
 
     const userTurn: ChatMessageItem = {
       role: 'user',
@@ -232,7 +280,7 @@ export function App() {
       endpoint: '/api/v2/rag/web',
       body: {
         query: promptText,
-        country: country,
+        country,
         session_id: newId,
       },
       onComplete: (fullText: string, finalSources: SourceCitation[]) => {
@@ -250,16 +298,18 @@ export function App() {
 
   // --- Start Fresh Chat ---
   const handleNewChat = () => {
+    if (isStreaming) stopStreaming();
     const newId = `session-${Date.now()}`;
     setActiveSessionId(newId);
     setMessages([]);
-    setActiveView('chat');
+    navigateToView('chat', () => setOmnibarFocusTrigger((n) => n + 1));
   };
 
   // --- Select Past Session ---
   const handleSelectSession = async (sessionId: string) => {
+    if (isStreaming) stopStreaming();
     setActiveSessionId(sessionId);
-    setActiveView('chat');
+    navigateToView('chat');
     try {
       const history = await api.getSessionMessages(sessionId, clientId);
       setMessages(Array.isArray(history) ? history : (history as any)?.messages || []);
@@ -283,18 +333,23 @@ export function App() {
     }
   };
 
-  // --- Ticker Selection from Dashboard or Elsewhere ---
+  // --- Ticker Selection from Dashboard or Header Marquee ---
   const handleSelectTicker = (ticker: string) => {
     setInspectedTicker(ticker);
-    setActiveView('stocks');
+    setTickerSelectionNonce((n) => n + 1);
+    navigateToView('stocks');
   };
 
+  const showGlobalOmnibar = activeView === 'chat' || activeView === 'dashboard';
+  const hideOmnibarSuggestions =
+    activeView === 'chat' && messages.length === 0 && !isStreaming && !streamingError;
+
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[#2a262b] text-slate-100 font-sans fixed inset-0">
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-terminal-bg text-slate-100 font-sans fixed inset-0">
       {/* 1. Persistent Responsive Sidebar */}
       <Sidebar
         activeView={activeView}
-        onSelectView={setActiveView}
+        onSelectView={(view) => navigateToView(view)}
         sessions={sessions}
         activeSessionId={activeSessionId}
         onSelectSession={handleSelectSession}
@@ -307,32 +362,39 @@ export function App() {
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
 
-      {/* 2. Main Content Area */}
+      {/* 2. Main Content Column */}
       <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden relative min-w-0">
-        {/* Top Header with live ticker marquee */}
+        {/* Top Header with Scroll-Fade Marquee & Single Unified Country Switcher */}
         <Header
           indices={dashboardData?.indices}
+          country={country}
+          onSelectCountry={handleSelectCountry}
+          onSelectTicker={handleSelectTicker}
+          onOpenQuickChat={() =>
+            navigateToView('chat', () => setOmnibarFocusTrigger((n) => n + 1))
+          }
           onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
         />
 
-        {/* Cold Start Status Notification */}
+        {/* Dismissible Cold Start Status Notification */}
         <ColdStartNotification
           isColdStarting={isColdStarting}
           elapsedSeconds={coldStartSeconds}
           isBackendConnected={isBackendConnected}
           hasCachedData={dashboardData !== null}
+          onDismiss={() => setIsColdStarting(false)}
         />
 
-        {/* Viewport Content */}
-        <main className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-6 relative">
+        {/* Scrollable Workspace Viewport */}
+        <main className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 relative">
           {activeView === 'dashboard' && (
             <MarketDashboardView
               country={country}
-              onSelectCountry={handleSelectCountry}
               dashboardData={dashboardData}
               isLoading={isDashboardLoading}
               onRefresh={() => loadDashboard(country, true)}
               onSelectTicker={handleSelectTicker}
+              onAskFollowUp={handleSuggestedPrompt}
             />
           )}
 
@@ -349,39 +411,46 @@ export function App() {
             />
           )}
 
-          {activeView === 'document' && (
-            <DocumentAnalyzerView clientId={clientId} />
-          )}
+          {activeView === 'document' && <DocumentAnalyzerView clientId={clientId} />}
 
           {activeView === 'research' && (
-            <DeepResearchView clientId={clientId} />
+            <DeepResearchView
+              clientId={clientId}
+              country={country}
+              onSelectCountry={handleSelectCountry}
+            />
           )}
 
           {activeView === 'sentiment' && (
-            <RedditSentimentView clientId={clientId} />
+            <RedditSentimentView clientId={clientId} country={country} />
           )}
 
           {activeView === 'stocks' && (
             <StockInspectorView
               initialTicker={inspectedTicker}
+              selectionNonce={tickerSelectionNonce}
+              country={country}
               onAskAboutStock={handleSubmitPrompt}
               clientId={clientId}
             />
           )}
         </main>
 
-        {/* 3. Omnibar Docked at the Bottom (with IN/US Country Dropdown) */}
-        <div className="shrink-0 w-full z-30 pointer-events-auto bg-[#2a262b]">
-          <Omnibar
-            country={country}
-            onSelectCountry={handleSelectCountry}
-            onSubmitPrompt={handleSubmitPrompt}
-            onSelectSuggestion={handleSuggestedPrompt}
-            isStreaming={isStreaming}
-            onStopStreaming={stopStreaming}
-            suggestions={dashboardData?.prompt_suggestions}
-          />
-        </div>
+        {/* 3. Scoped Omnibar (Chat & Dashboard only — no double input bars on tool views) */}
+        {showGlobalOmnibar && (
+          <div className="shrink-0 w-full z-30 pointer-events-auto">
+            <Omnibar
+              country={country}
+              onSubmitPrompt={handleSubmitPrompt}
+              onSelectSuggestion={handleSuggestedPrompt}
+              isStreaming={isStreaming}
+              onStopStreaming={stopStreaming}
+              suggestions={dashboardData?.prompt_suggestions}
+              hideSuggestions={hideOmnibarSuggestions}
+              focusTrigger={omnibarFocusTrigger}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

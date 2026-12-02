@@ -15,14 +15,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
   sources = [],
   isStreaming = false,
 }) => {
-  // Pre-process content to transform bracket citations [6] or [1, 3] into custom citation markdown links
   const processedContent = useMemo(() => {
     if (!content) return '';
 
-    // Regex matches [1] or [1, 2, 4]
-    return content.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (match, idList) => {
+    return content.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_match, idList) => {
       const ids = idList.split(',').map((s: string) => s.trim());
-      // Check if at least one ID exists in sources
       const links = ids.map((idStr: string) => {
         const idNum = parseInt(idStr, 10);
         const sourceExists = sources.some((s) => s.id === idNum);
@@ -42,12 +39,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         urlTransform={(url) => url}
         components={{
           h1: ({ children }) => (
-            <h1 className="text-lg sm:text-xl font-bold text-white mt-5 mb-3 pb-2 border-b border-[#3d363f] tracking-tight">
+            <h1 className="font-display text-lg sm:text-xl font-bold text-white mt-5 mb-3 pb-2 border-b border-white/[0.08] tracking-tight">
               {children}
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="text-base sm:text-lg font-bold text-white mt-4 mb-2 tracking-tight">
+            <h2 className="font-display text-base sm:text-lg font-bold text-white mt-4 mb-2 tracking-tight">
               {children}
             </h2>
           ),
@@ -62,67 +59,50 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
             </h4>
           ),
           p: ({ children }) => (
-            <p className="mb-3 leading-relaxed text-slate-200 last:mb-0">
-              {children}
-            </p>
+            <p className="mb-3 leading-relaxed text-slate-200 last:mb-0">{children}</p>
           ),
           ul: ({ children }) => (
-            <ul className="list-disc pl-5 mb-3 space-y-1 text-slate-200">
-              {children}
-            </ul>
+            <ul className="list-disc pl-5 mb-3 space-y-1.5 text-slate-200">{children}</ul>
           ),
           ol: ({ children }) => (
-            <ol className="list-decimal pl-5 mb-3 space-y-1 text-slate-200">
-              {children}
-            </ol>
+            <ol className="list-decimal pl-5 mb-3 space-y-1.5 text-slate-200">{children}</ol>
           ),
-          li: ({ children }) => (
-            <li className="leading-relaxed">
-              {children}
-            </li>
-          ),
+          li: ({ children }) => <li className="leading-relaxed">{children}</li>,
           blockquote: ({ children }) => (
-            <blockquote className="border-l-4 border-[#9013fe] pl-3 py-1 my-3 bg-[#9013fe]/10 rounded-r text-slate-300 italic">
+            <blockquote className="border-l-2 border-terminal-accent pl-3.5 py-1.5 my-3 bg-terminal-accent/10 rounded-r-lg text-slate-300 italic">
               {children}
             </blockquote>
           ),
-          hr: () => (
-            <hr className="border-[#3d363f] my-4" />
-          ),
+          hr: () => <hr className="border-white/[0.08] my-4" />,
           table: ({ children }) => (
-            <div className="overflow-x-auto my-4 rounded-lg border border-[#3d363f]">
-              <table className="min-w-full text-left text-xs border-collapse divide-y divide-[#3d363f]">
+            <div className="overflow-x-auto my-4 rounded-xl border border-white/[0.08]">
+              <table className="min-w-full text-left text-xs border-collapse divide-y divide-white/[0.08]">
                 {children}
               </table>
             </div>
           ),
           thead: ({ children }) => (
-            <thead className="bg-[#1d1a1e] text-slate-200 font-semibold">
-              {children}
-            </thead>
+            <thead className="bg-terminal-card text-slate-200 font-semibold">{children}</thead>
+          ),
+          tbody: ({ children }) => (
+            <tbody className="divide-y divide-white/[0.06] bg-terminal-panel/40">{children}</tbody>
+          ),
+          tr: ({ children }) => (
+            <tr className="hover:bg-white/[0.03] transition-colors">{children}</tr>
           ),
           th: ({ children }) => (
-            <th className="px-3.5 py-2.5 text-xs font-semibold text-slate-200 border-b border-[#3d363f]">
+            <th className="px-3.5 py-2.5 text-[11px] font-mono uppercase tracking-wider font-semibold text-slate-300 border-b border-white/[0.08]">
               {children}
             </th>
           ),
           td: ({ children }) => (
-            <td className="px-3.5 py-2 text-xs text-slate-300 border-b border-[#3d363f]/60">
-              {children}
-            </td>
+            <td className="px-3.5 py-2.5 text-xs text-slate-200 tabular-nums">{children}</td>
           ),
           strong: ({ children }) => (
-            <strong className="font-semibold text-white">
-              {children}
-            </strong>
+            <strong className="font-semibold text-white">{children}</strong>
           ),
-          em: ({ children }) => (
-            <em className="text-slate-300 italic">
-              {children}
-            </em>
-          ),
+          em: ({ children }) => <em className="text-slate-300 italic">{children}</em>,
           a: ({ href, children }) => {
-            // Handle inline citation links
             if (href?.startsWith('cite:')) {
               const idNum = parseInt(href.replace('cite:', ''), 10);
               const source = sources.find((s) => s.id === idNum);
@@ -135,12 +115,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                     target="_blank"
                     rel="noopener noreferrer"
                     title={`Source [${idNum}]: ${source.title || domain}\n${source.url}`}
-                    className="inline-flex items-center justify-center align-middle mx-1 p-0.5 w-5 h-5 rounded-md bg-[#1d1a1e] hover:bg-[#3d363f] border border-[#3d363f] hover:border-[#9013fe] transition -translate-y-0.5 shadow-xs group"
+                    className="inline-flex items-center justify-center align-middle mx-1 p-0.5 w-5 h-5 rounded-md bg-terminal-card hover:bg-terminal-panelHover border border-white/[0.1] hover:border-terminal-accent transition -translate-y-0.5 shadow-sm"
                   >
                     <img
                       src={faviconUrl}
                       alt={domain}
-                      className="w-3.5 h-3.5 object-contain rounded-xs"
+                      className="w-3.5 h-3.5 object-contain rounded-sm"
                       onError={(e) => {
                         const target = e.currentTarget;
                         target.style.display = 'none';
@@ -149,7 +129,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                         }
                       }}
                     />
-                    <span className="hidden text-[9px] font-mono font-bold text-[#d8b4fe]">
+                    <span className="hidden text-[9px] font-mono font-bold text-terminal-accentSoft">
                       {idNum}
                     </span>
                   </a>
@@ -157,13 +137,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
               }
             }
 
-            // Normal markdown link
             return (
               <a
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[#c084fc] hover:text-[#9013fe] underline underline-offset-2 transition font-medium"
+                className="text-terminal-accentLight hover:text-terminal-accentSoft underline underline-offset-2 transition font-medium"
               >
                 {children}
               </a>
@@ -173,7 +152,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
             const isInline = !className;
             return isInline ? (
               <code
-                className="bg-[#1d1a1e] text-[#d8b4fe] border border-[#3d363f] px-1.5 py-0.5 rounded font-mono text-xs"
+                className="bg-terminal-card text-terminal-accentSoft border border-white/[0.08] px-1.5 py-0.5 rounded font-mono text-xs"
                 {...props}
               >
                 {children}
@@ -185,7 +164,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
             );
           },
           pre: ({ children }) => (
-            <pre className="bg-[#1d1a1e] border border-[#3d363f] rounded-xl p-4 my-3 overflow-x-auto font-mono text-xs text-slate-200">
+            <pre className="bg-terminal-card border border-white/[0.08] rounded-xl p-4 my-3 overflow-x-auto font-mono text-xs text-slate-200">
               {children}
             </pre>
           ),
@@ -194,7 +173,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         {processedContent}
       </ReactMarkdown>
       {isStreaming && (
-        <span className="inline-block w-2 h-4 ml-1 bg-[#9013fe] animate-pulse align-middle rounded-xs shadow-sm shadow-[#9013fe]/50" />
+        <span className="inline-block w-2 h-4 ml-1 bg-terminal-accent animate-pulse align-middle rounded-sm" />
       )}
     </div>
   );

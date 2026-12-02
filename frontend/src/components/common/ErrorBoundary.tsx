@@ -35,30 +35,32 @@ export class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen w-screen bg-[#2a262b] text-slate-100 flex items-center justify-center p-6 font-sans">
-          <div className="max-w-md w-full bg-[#221f23] border border-[#3d363f] rounded-2xl p-6 shadow-2xl space-y-5">
+        <div className="min-h-screen w-screen bg-terminal-bg text-slate-100 flex items-center justify-center p-6 font-sans">
+          <div className="max-w-md w-full bg-terminal-panel border border-white/[0.1] rounded-2xl p-6 shadow-panel space-y-5">
             <div className="flex items-center space-x-3 text-rose-400">
-              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20">
+              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25">
                 <AlertTriangle className="w-6 h-6 text-rose-400" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-white tracking-tight">MarketMind Terminal Notice</h2>
+                <h2 className="text-base font-display font-bold text-white tracking-tight">
+                  MarketMind Terminal Notice
+                </h2>
                 <p className="text-xs text-slate-400">An unexpected rendering issue occurred</p>
               </div>
             </div>
 
-            <div className="bg-[#1d1a1e] rounded-xl p-3 border border-[#3d363f] font-mono text-[11px] text-slate-300 overflow-x-auto max-h-32">
+            <div className="bg-terminal-card rounded-xl p-3 border border-white/[0.08] font-mono text-[11px] text-slate-300 overflow-x-auto max-h-32">
               {this.state.error?.message || 'An unknown runtime error occurred.'}
             </div>
 
             <p className="text-xs text-slate-400 leading-relaxed">
-              Your device session and preferences are intact. You can reload the terminal or reset your session.
+              Your local session preferences are intact. Reload the terminal or reset cached data below.
             </p>
 
-            <div className="flex items-center space-x-3 pt-2">
+            <div className="flex items-center space-x-3 pt-1">
               <button
                 onClick={this.handleReset}
-                className="flex-1 flex items-center justify-center space-x-2 py-2.5 px-4 rounded-xl bg-[#9013fe] hover:bg-[#7c0fd8] text-white font-semibold text-xs transition shadow-md shadow-[#9013fe]/20"
+                className="flex-1 flex items-center justify-center space-x-2 py-2.5 px-4 rounded-xl bg-terminal-accent hover:bg-terminal-accentHover text-white font-semibold text-xs transition"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Reload Terminal</span>
@@ -68,9 +70,9 @@ export class ErrorBoundary extends Component<Props, State> {
                   localStorage.clear();
                   window.location.reload();
                 }}
-                className="py-2.5 px-4 rounded-xl bg-[#1d1a1e] hover:bg-[#3d363f] text-slate-300 font-medium text-xs border border-[#3d363f] transition"
+                className="py-2.5 px-4 rounded-xl bg-terminal-card hover:bg-terminal-panelHover text-slate-300 font-medium text-xs border border-white/[0.08] transition"
               >
-                Reset Storage
+                Reset Cache
               </button>
             </div>
           </div>

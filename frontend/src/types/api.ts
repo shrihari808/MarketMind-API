@@ -2,9 +2,11 @@ export interface SourceCitation {
   id: number;
   url: string;
   title: string;
-  snippet: string;
-  publisher: string;
+  snippet?: string | null;
+  publisher?: string;
+  domain?: string | null;
   published_date?: string | null;
+  publication_date?: string | null;
 }
 
 export interface MarketIndexQuote {
@@ -19,22 +21,34 @@ export interface MarketIndexQuote {
 export interface StockQuote {
   ticker: string;
   name: string;
+  company_name?: string;
   price: number;
+  current_price?: number;
   change: number;
   change_percent: number;
   currency: string;
+  market_cap?: number | null;
+  pe_ratio?: number | null;
   volume?: number | null;
   day_high?: number | null;
   day_low?: number | null;
+  year_high?: number | null;
+  year_low?: number | null;
+  timestamp?: string;
 }
 
 export interface FinancialFundamentals {
+  ticker?: string;
+  company_name?: string;
   pe_ratio?: number | null;
   pb_ratio?: number | null;
   market_cap?: number | null;
+  eps?: number | null;
   roe?: number | null;
   debt_to_equity?: number | null;
   dividend_yield?: number | null;
+  revenue?: number | null;
+  net_income?: number | null;
   revenue_growth?: number | null;
   free_cash_flow?: number | null;
   ebitda?: number | null;
@@ -86,7 +100,7 @@ export interface ChatMessageItem {
 
 export interface RedditSentimentReport {
   topic: string;
-  sentiment?: 'Bullish' | 'Bearish' | 'Neutral' | string;
+  sentiment?: 'Bullish' | 'Bearish' | 'Neutral' | 'Mixed' | string;
   overall_sentiment?: string;
   sentiment_score?: number | null;
   bullish_arguments?: string[];
@@ -100,9 +114,13 @@ export interface RedditSentimentReport {
 export interface DeepResearchReport {
   ticker: string;
   company_name: string;
-  country: string;
+  country?: string;
   generated_at: string;
   report_markdown: string;
+  executive_summary?: string;
+  recommendation?: string | null;
+  sources?: SourceCitation[];
+  pdf_available?: boolean;
   sections?: Record<string, string>;
 }
 
