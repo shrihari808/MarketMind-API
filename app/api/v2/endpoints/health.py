@@ -44,6 +44,8 @@ async def health_check(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
         "database": db_status,
         "search_provider": settings.SEARCH_PROVIDER,
         "gemini_model": settings.GEMINI_MODEL,
+        "gemini_query_analyzer_model": settings.GEMINI_QUERY_ANALYZER_MODEL,
+        "gemini_thinking_level": settings.GEMINI_THINKING_LEVEL,
         "rate_limiting": {
             "enabled": rate_limiter.is_enabled,
             "max_per_minute": rate_limiter.limit_per_minute

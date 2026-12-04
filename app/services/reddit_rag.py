@@ -150,7 +150,10 @@ Synthesize a comprehensive sentiment report with:
 """
 
         try:
-            logger.info(f"[RedditRAGService] Generating structured sentiment report via Gemini (temperature={settings.LLM_TEMPERATURE})...")
+            logger.info(
+                f"[RedditRAGService] Generating structured sentiment report via Gemini "
+                f"(model={settings.GEMINI_MODEL}, thinking_level={settings.GEMINI_THINKING_LEVEL})..."
+            )
             result = await self.llm.generate_structured(
                 prompt=prompt,
                 response_schema=CommunitySentimentResult,

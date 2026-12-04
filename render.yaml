@@ -18,15 +18,19 @@ services:
       - key: DEBUG
         value: "false"
 
-      # Google Gemini 2.0 Flash (Paste in Render Dashboard)
+      # Google Gemini Configuration (Paste API Key in Render Dashboard)
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-2.0-flash
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_QUERY_ANALYZER_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_THINKING_LEVEL
+        value: medium
+      - key: GEMINI_TIMEOUT_MS
+        value: "300000"
       - key: GEMINI_EMBEDDING_MODEL
-        value: text-embedding-004
-      - key: LLM_TEMPERATURE
-        value: "0.2"
+        value: gemini-embedding-001
       - key: EMBEDDING_BATCH_SIZE
         value: "32"
 

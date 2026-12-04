@@ -7,6 +7,7 @@ detects stock tickers, resolves exchange symbols, and reformulates follow-up que
 import re
 from datetime import datetime, timezone
 from typing import List, Optional, Dict
+from app.core.config import get_settings
 from app.core.logging import logger
 from app.domain.interfaces.llm import LLMClient
 from app.domain.interfaces.market import MarketDataClient
@@ -92,7 +93,12 @@ class QueryAnalyzer:
         llm_client: Optional[LLMClient] = None,
         market_client: Optional[MarketDataClient] = None
     ):
-        self.llm = llm_client or GeminiLLMClient()
+        settings = get_settings()
+        self.llm = llm_client or GeminiLLMClient(
+            model_name=settings.GEMINI_QUERY_ANALYZER_MODEL,
+            thinking_level="minimal",
+            timeout_ms=20_000,
+        )
         self.market = market_client or YFinanceMarketClient()
 
     def _is_followup_question(self, query: str, chat_history: Optional[List[Dict[str, str]]]) -> bool:

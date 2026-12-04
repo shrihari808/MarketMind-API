@@ -8,6 +8,7 @@ from typing import AsyncGenerator, Optional
 from fastapi import Request, Query, Header, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.database import get_db_session
 from app.core.security import verify_api_key
 from app.domain.interfaces.llm import LLMClient
@@ -60,8 +61,18 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 # --- Infrastructure Adapters ---
 
 def get_llm_client() -> LLMClient:
-    """Provides the Gemini LLM client instance."""
+    """Provides the primary Gemini LLM client instance."""
     return GeminiLLMClient()
+
+
+def get_query_analyzer_llm_client() -> LLMClient:
+    """Provides a fast, dedicated Gemini client for QueryAnalyzer (pinned to Flash-Lite)."""
+    settings = get_settings()
+    return GeminiLLMClient(
+        model_name=settings.GEMINI_QUERY_ANALYZER_MODEL,
+        thinking_level="minimal",
+        timeout_ms=20_000,
+    )
 
 
 def get_market_client() -> MarketDataClient:
@@ -83,6 +94,7 @@ def get_scraper() -> WebScraper:
 
 def get_web_rag_service(
     llm: LLMClient = Depends(get_llm_client),
+    query_analyzer_llm: LLMClient = Depends(get_query_analyzer_llm_client),
     search: SearchEngine = Depends(get_search_engine),
     scraper: WebScraper = Depends(get_scraper),
     market: MarketDataClient = Depends(get_market_client)
@@ -92,7 +104,8 @@ def get_web_rag_service(
         llm_client=llm,
         search_engine=search,
         scraper=scraper,
-        market_client=market
+        market_client=market,
+        query_analyzer_llm_client=query_analyzer_llm,
     )
 
 

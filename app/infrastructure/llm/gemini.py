@@ -6,7 +6,8 @@ and batched text embeddings.
 """
 
 import asyncio
-from typing import AsyncIterator, Optional, Type, TypeVar, List
+import re
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Type, TypeVar
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
@@ -17,25 +18,146 @@ from app.domain.interfaces.llm import LLMClient
 
 T = TypeVar("T", bound=BaseModel)
 
+_GEMINI_VERSION_RE = re.compile(r"gemini-(\d+)(?:\.(\d+))?", re.IGNORECASE)
+
 
 class GeminiLLMClient(LLMClient):
     """Concrete Google Gemini AI adapter using official modern google-genai SDK."""
 
-    def __init__(self):
+    def __init__(
+        self,
+        model_name: Optional[str] = None,
+        thinking_level: Optional[str] = None,
+        timeout_ms: Optional[int] = None,
+    ):
         settings = get_settings()
         self.api_key = settings.GEMINI_API_KEY
-        self.model_name = settings.GEMINI_MODEL
+        self.model_name = model_name or settings.GEMINI_MODEL
+        self.thinking_level = thinking_level if thinking_level is not None else settings.GEMINI_THINKING_LEVEL
+        self.timeout_ms = timeout_ms if timeout_ms is not None else settings.GEMINI_TIMEOUT_MS
         self.embedding_model_name = settings.GEMINI_EMBEDDING_MODEL
         self._client: Optional[genai.Client] = None
 
         if self.api_key:
             self._client = genai.Client(
                 api_key=self.api_key,
-                http_options=types.HttpOptions(timeout=20_000),
+                http_options=types.HttpOptions(timeout=self.timeout_ms),
             )
-            logger.info(f"Gemini client initialized with model: {self.model_name}")
+            resolved_thinking = self._resolve_thinking_level(self.model_name, self.thinking_level)
+            logger.info(
+                f"Gemini client initialized with model={self.model_name}, "
+                f"thinking_level={resolved_thinking}, timeout_ms={self.timeout_ms}"
+            )
         else:
             logger.warning("GEMINI_API_KEY not configured. Set it in .env to enable Gemini features.")
+
+    @staticmethod
+    def _parse_gemini_version(model_name: str) -> Optional[Tuple[int, int]]:
+        """Extracts (major, minor) version tuple from a Gemini model identifier."""
+        match = _GEMINI_VERSION_RE.search(model_name or "")
+        if not match:
+            return None
+        major = int(match.group(1))
+        minor = int(match.group(2)) if match.group(2) is not None else 0
+        return (major, minor)
+
+    @classmethod
+    def _supports_sampling_params(cls, model_name: str) -> bool:
+        """
+        Gemini 3.5+ and Gemini 4.x models deprecate/ignore temperature, top_p, and top_k
+        (and future releases return 400). Only pass temperature to older Gemini models.
+        """
+        version = cls._parse_gemini_version(model_name)
+        if version is None:
+            return False
+        major, minor = version
+        if major >= 4:
+            return False
+        if major == 3 and minor >= 5:
+            return False
+        return True
+
+    @classmethod
+    def _resolve_thinking_level(cls, model_name: str, requested_level: Optional[str]) -> Optional[str]:
+        """
+        Resolves and clamps thinking_level safely for the target Gemini model family:
+        - Gemini 2.x: omitted (unsupported)
+        - Gemini 4.x (e.g. gemini-4-hydrogen): low|medium|high|xhigh (clamps minimal -> low)
+        - Gemini 3.8: low|medium|high (clamps minimal -> low, xhigh -> high)
+        - Gemini 3.x (e.g. gemini-3.5-flash-lite): minimal|low|medium|high (clamps xhigh -> high)
+        """
+        if not requested_level or not requested_level.strip():
+            return None
+
+        level = requested_level.strip().lower()
+        version = cls._parse_gemini_version(model_name)
+
+        if version is not None and version[0] < 3:
+            return None
+
+        if version is not None and version[0] >= 4:
+            if level == "minimal":
+                logger.warning(
+                    f"[GeminiLLMClient] thinking_level='minimal' is unsupported on '{model_name}'. "
+                    f"Clamping to 'low'."
+                )
+                return "low"
+            if level in {"low", "medium", "high", "xhigh"}:
+                return level
+            logger.warning(
+                f"[GeminiLLMClient] Unrecognized thinking_level='{requested_level}' for '{model_name}'. "
+                f"Falling back to 'medium'."
+            )
+            return "medium"
+
+        # Gemini 3.x models
+        if level == "xhigh":
+            logger.warning(
+                f"[GeminiLLMClient] thinking_level='xhigh' is unsupported on '{model_name}'. "
+                f"Clamping to 'high'."
+            )
+            return "high"
+        if level == "minimal" and version == (3, 8):
+            logger.warning(
+                f"[GeminiLLMClient] thinking_level='minimal' is unsupported on '{model_name}'. "
+                f"Clamping to 'low'."
+            )
+            return "low"
+        if level in {"minimal", "low", "medium", "high"}:
+            return level
+
+        logger.warning(
+            f"[GeminiLLMClient] Unrecognized thinking_level='{requested_level}' for '{model_name}'. "
+            f"Falling back to 'medium'."
+        )
+        return "medium"
+
+    def _build_generation_config(
+        self,
+        system_prompt: Optional[str] = None,
+        temperature: Optional[float] = None,
+        response_mime_type: Optional[str] = None,
+        response_schema: Optional[Type[BaseModel]] = None,
+    ) -> types.GenerateContentConfig:
+        """Builds a model-compatible GenerateContentConfig for Gemini 2.x/3.x/4.x."""
+        config_kwargs: Dict[str, Any] = {}
+
+        if system_prompt:
+            config_kwargs["system_instruction"] = system_prompt
+        if self._supports_sampling_params(self.model_name) and temperature is not None:
+            config_kwargs["temperature"] = temperature
+        if response_mime_type:
+            config_kwargs["response_mime_type"] = response_mime_type
+        if response_schema is not None:
+            config_kwargs["response_schema"] = response_schema
+
+        resolved_thinking = self._resolve_thinking_level(self.model_name, self.thinking_level)
+        if resolved_thinking:
+            config_kwargs["thinking_config"] = types.ThinkingConfig(
+                thinking_level=resolved_thinking
+            )
+
+        return types.GenerateContentConfig(**config_kwargs)
 
     def _get_client(self) -> genai.Client:
         if self._client:
@@ -45,7 +167,7 @@ class GeminiLLMClient(LLMClient):
             self.api_key = settings.GEMINI_API_KEY
             self._client = genai.Client(
                 api_key=self.api_key,
-                http_options=types.HttpOptions(timeout=20_000),
+                http_options=types.HttpOptions(timeout=self.timeout_ms),
             )
             return self._client
         raise ValueError("GEMINI_API_KEY is required but not configured.")
@@ -60,11 +182,14 @@ class GeminiLLMClient(LLMClient):
         client = self._get_client()
         settings = get_settings()
         temp = temperature if temperature is not None else settings.LLM_TEMPERATURE
-        logger.debug(f"[GeminiLLMClient] Initiating stream with model={self.model_name}, temp={temp}, prompt_len={len(prompt)}")
-
-        config = types.GenerateContentConfig(
+        config = self._build_generation_config(
+            system_prompt=system_prompt,
             temperature=temp,
-            system_instruction=system_prompt if system_prompt else None,
+        )
+        logger.debug(
+            f"[GeminiLLMClient] Initiating stream with model={self.model_name}, "
+            f"thinking={self._resolve_thinking_level(self.model_name, self.thinking_level)}, "
+            f"prompt_len={len(prompt)}"
         )
 
         stream = await client.aio.models.generate_content_stream(
@@ -92,11 +217,14 @@ class GeminiLLMClient(LLMClient):
         client = self._get_client()
         settings = get_settings()
         temp = temperature if temperature is not None else settings.LLM_TEMPERATURE
-        logger.debug(f"[GeminiLLMClient] Generating text with model={self.model_name}, temp={temp}, prompt_len={len(prompt)}")
-
-        config = types.GenerateContentConfig(
+        config = self._build_generation_config(
+            system_prompt=system_prompt,
             temperature=temp,
-            system_instruction=system_prompt if system_prompt else None,
+        )
+        logger.debug(
+            f"[GeminiLLMClient] Generating text with model={self.model_name}, "
+            f"thinking={self._resolve_thinking_level(self.model_name, self.thinking_level)}, "
+            f"prompt_len={len(prompt)}"
         )
 
         response = await client.aio.models.generate_content(
@@ -117,11 +245,14 @@ class GeminiLLMClient(LLMClient):
     ) -> T:
         """Generates a structured output adhering strictly to the provided Pydantic model."""
         client = self._get_client()
-        logger.debug(f"[GeminiLLMClient] Generating structured output for schema: {response_schema.__name__}")
+        logger.debug(
+            f"[GeminiLLMClient] Generating structured output for schema={response_schema.__name__}, "
+            f"model={self.model_name}, thinking={self._resolve_thinking_level(self.model_name, self.thinking_level)}"
+        )
 
-        config = types.GenerateContentConfig(
+        config = self._build_generation_config(
+            system_prompt=system_prompt,
             temperature=0.0,
-            system_instruction=system_prompt if system_prompt else None,
             response_mime_type="application/json",
             response_schema=response_schema,
         )
@@ -149,12 +280,15 @@ class GeminiLLMClient(LLMClient):
         native 1M+ token context window.
         """
         client = self._get_client()
-        logger.info(f"[GeminiLLMClient] Starting multimodal stream for {len(file_bytes):,} bytes ({mime_type})")
+        logger.info(
+            f"[GeminiLLMClient] Starting multimodal stream for {len(file_bytes):,} bytes ({mime_type}) "
+            f"with model={self.model_name}, thinking={self._resolve_thinking_level(self.model_name, self.thinking_level)}"
+        )
 
         part = types.Part.from_bytes(data=file_bytes, mime_type=mime_type)
 
-        config = types.GenerateContentConfig(
-            system_instruction=system_prompt if system_prompt else None,
+        config = self._build_generation_config(
+            system_prompt=system_prompt,
         )
 
         stream = await client.aio.models.generate_content_stream(

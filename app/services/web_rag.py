@@ -47,7 +47,8 @@ class WebRAGService:
         scraper: Optional[WebScraper] = None,
         market_client: Optional[MarketDataClient] = None,
         vector_store: Optional[LanceVectorStore] = _UNSET,  # type: ignore[assignment]
-        use_hybrid_reranker: bool = False
+        use_hybrid_reranker: bool = False,
+        query_analyzer_llm_client: Optional[LLMClient] = None,
     ):
         settings = get_settings()
         self.llm = llm_client or GeminiLLMClient()
@@ -55,7 +56,16 @@ class WebRAGService:
         self.scraper = scraper or TrafilaturaWebScraper(timeout_seconds=settings.SCRAPER_TIMEOUT_SECONDS)
         self.market = market_client or YFinanceMarketClient()
         self.vector_store = LanceVectorStore(llm_client=self.llm) if vector_store is _UNSET else vector_store
-        self.query_analyzer = QueryAnalyzer(llm_client=self.llm, market_client=self.market)
+
+        if query_analyzer_llm_client is not None:
+            qa_llm: Optional[LLMClient] = query_analyzer_llm_client
+        elif llm_client is not None and not isinstance(llm_client, GeminiLLMClient):
+            # Preserve injected mock/stub LLM clients in unit tests
+            qa_llm = self.llm
+        else:
+            qa_llm = None
+
+        self.query_analyzer = QueryAnalyzer(llm_client=qa_llm, market_client=self.market)
 
         if use_hybrid_reranker:
             self.reranker = HybridReranker(llm_client=self.llm)
@@ -474,7 +484,10 @@ Provide a comprehensive, well-structured financial analysis addressing the quest
 
         # Step 8: Stream Synthesis Tokens
         yield SSEMessage(event="status", data={"step": "generating", "message": "Synthesizing market response..."})
-        logger.info(f"[WebRAGService] Initiating Gemini stream (temperature={settings.LLM_TEMPERATURE})...")
+        logger.info(
+            f"[WebRAGService] Initiating Gemini stream "
+            f"(model={settings.GEMINI_MODEL}, thinking_level={settings.GEMINI_THINKING_LEVEL})..."
+        )
 
         token_count = 0
         t_llm = time.perf_counter()

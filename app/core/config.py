@@ -32,9 +32,24 @@ class Settings(BaseSettings):
 
     # Google Gemini Configuration
     GEMINI_API_KEY: Optional[str] = Field(default=None, description="Google AI Studio Gemini API Key")
-    GEMINI_MODEL: str = Field(default="gemini-3.1-flash-lite-preview", description="Default model for synthesis")
+    GEMINI_MODEL: str = Field(default="gemini-3.5-flash-lite", description="Default model for synthesis")
+    GEMINI_QUERY_ANALYZER_MODEL: str = Field(
+        default="gemini-3.5-flash-lite",
+        description="Dedicated fast model for QueryAnalyzer intent classification and sub-query generation"
+    )
+    GEMINI_THINKING_LEVEL: Optional[str] = Field(
+        default="medium",
+        description="Thinking level for Gemini 3.x/4.x models (minimal|low|medium|high|xhigh; auto-clamped per model)"
+    )
+    GEMINI_TIMEOUT_MS: int = Field(
+        default=300_000,
+        description="HTTP timeout in milliseconds for Gemini API calls (300,000 ms = 5 min for Hydrogen/long reports)"
+    )
     GEMINI_EMBEDDING_MODEL: str = Field(default="gemini-embedding-001", description="Default embedding model")
-    LLM_TEMPERATURE: float = Field(default=0.2, description="Default temperature for LLM generation")
+    LLM_TEMPERATURE: float = Field(
+        default=0.2,
+        description="Legacy default temperature (only applied to older Gemini models; omitted on Gemini 3.5+ and 4.x)"
+    )
     EMBEDDING_BATCH_SIZE: int = Field(default=32, description="Batch size for generating embeddings")
 
     # Database Configuration (Serverless PostgreSQL: Neon / Supabase)
