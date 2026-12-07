@@ -21,13 +21,41 @@ import {
 } from './types/api';
 
 const CACHE_KEY_PREFIX = 'marketmind_dashboard_cache_';
+const CACHE_VERSION = 2;
+const CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+
+interface CachedDashboardEntry {
+  version: number;
+  cachedAt: number;
+  data: MarketDashboardResponse;
+}
 
 function getCachedDashboard(c: 'IN' | 'US'): MarketDashboardResponse | null {
+  const key = `${CACHE_KEY_PREFIX}${c}`;
   try {
-    const raw = localStorage.getItem(`${CACHE_KEY_PREFIX}${c}`);
-    if (raw) return JSON.parse(raw);
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedDashboardEntry> | null;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.version === CACHE_VERSION &&
+      typeof parsed.cachedAt === 'number' &&
+      Number.isFinite(parsed.cachedAt) &&
+      Date.now() - parsed.cachedAt < CACHE_TTL_MS &&
+      parsed.data &&
+      typeof parsed.data === 'object' &&
+      Array.isArray(parsed.data.indices)
+    ) {
+      return parsed.data;
+    }
+    localStorage.removeItem(key);
   } catch {
-    // ignore
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
   }
   return null;
 }
@@ -92,6 +120,8 @@ export function App() {
   const loadDashboardRef = useRef<
     (targetCountry?: 'IN' | 'US', forceRefresh?: boolean) => Promise<void>
   >(() => Promise.resolve());
+  const dashboardAbortRef = useRef<AbortController | null>(null);
+  const dashboardRequestSeqRef = useRef(0);
 
   // --- Progressive View Transition Helper with Accessible Focus Routing ---
   const navigateToView = useCallback((nextView: string, afterUpdate?: () => void) => {
@@ -137,26 +167,58 @@ export function App() {
   // --- Fetch Dashboard Data ---
   const loadDashboard = useCallback(
     async (targetCountry: 'IN' | 'US' = country, forceRefresh: boolean = false) => {
+      if (retryTimeoutRef.current) {
+        clearTimeout(retryTimeoutRef.current);
+        retryTimeoutRef.current = null;
+      }
+      dashboardAbortRef.current?.abort();
+      const controller = new AbortController();
+      dashboardAbortRef.current = controller;
+      const seq = ++dashboardRequestSeqRef.current;
+
       setIsDashboardLoading(true);
       try {
-        const data = await api.getDashboard(targetCountry, forceRefresh, clientId);
+        const data = await api.getDashboard(
+          targetCountry,
+          forceRefresh,
+          clientId,
+          controller.signal
+        );
+        if (seq !== dashboardRequestSeqRef.current) return;
         setDashboardData(data);
         try {
-          localStorage.setItem(`${CACHE_KEY_PREFIX}${targetCountry}`, JSON.stringify(data));
+          const cacheEntry: CachedDashboardEntry = {
+            version: CACHE_VERSION,
+            cachedAt: Date.now(),
+            data,
+          };
+          localStorage.setItem(`${CACHE_KEY_PREFIX}${targetCountry}`, JSON.stringify(cacheEntry));
         } catch {
           // ignore storage errors
         }
         markBackendConnected();
-      } catch (err) {
+      } catch (err: unknown) {
+        if (
+          typeof err === 'object' &&
+          err !== null &&
+          (err as { name?: string }).name === 'AbortError'
+        ) {
+          return;
+        }
+        if (seq !== dashboardRequestSeqRef.current) return;
         console.error('Failed to load dashboard:', err);
         if (!isBackendConnectedRef.current) {
           if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
           retryTimeoutRef.current = setTimeout(() => {
-            loadDashboardRef.current(targetCountry, false);
+            if (seq === dashboardRequestSeqRef.current) {
+              loadDashboardRef.current(targetCountry, false);
+            }
           }, 5000);
         }
       } finally {
-        setIsDashboardLoading(false);
+        if (seq === dashboardRequestSeqRef.current && !controller.signal.aborted) {
+          setIsDashboardLoading(false);
+        }
       }
     },
     [country, clientId, markBackendConnected]
@@ -187,6 +249,8 @@ export function App() {
       });
 
     return () => {
+      dashboardRequestSeqRef.current += 1;
+      dashboardAbortRef.current?.abort();
       if (coldStartTimerRef.current) clearTimeout(coldStartTimerRef.current);
       if (elapsedIntervalRef.current) clearInterval(elapsedIntervalRef.current);
       if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
@@ -198,7 +262,10 @@ export function App() {
     const timer = setTimeout(() => {
       loadDashboard(country);
     }, 0);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      dashboardAbortRef.current?.abort();
+    };
   }, [country, loadDashboard]);
 
   // --- Fetch Chat Sessions ---
@@ -220,10 +287,10 @@ export function App() {
 
   // --- Handle Country Selection ---
   const handleSelectCountry = (newCountry: 'IN' | 'US') => {
+    if (newCountry === country) return;
     setCountry(newCountry);
     const cached = getCachedDashboard(newCountry);
     setDashboardData(cached);
-    loadDashboard(newCountry);
   };
 
   // --- Handle Typed Prompt Submission from Omnibar ---

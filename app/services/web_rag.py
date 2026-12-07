@@ -7,7 +7,7 @@ BM25 passage reranking with domain diversification, and Gemini streaming synthes
 import asyncio
 import hashlib
 import time
-from typing import AsyncIterator, List, Optional, Dict
+from typing import AsyncIterator, List, Optional, Dict, Tuple
 from app.core.cache import get_ttl_cache
 from app.core.config import get_settings
 from app.core.logging import logger
@@ -15,7 +15,7 @@ from app.domain.interfaces.llm import LLMClient
 from app.domain.interfaces.market import MarketDataClient
 from app.domain.interfaces.scraper import WebScraper
 from app.domain.interfaces.search import SearchEngine
-from app.domain.schemas.market import StockQuote
+from app.domain.schemas.market import StockFinancialSummary, StockQuote
 from app.domain.schemas.rag import (
     RAGQueryRequest,
     RAGResult,
@@ -138,6 +138,283 @@ class WebRAGService:
     def _ms_since(start_perf: float) -> float:
         return round((time.perf_counter() - start_perf) * 1000.0, 2)
 
+    @staticmethod
+    def _resolve_search_slots(
+        query_intent: str,
+        search_timelimit: str,
+        search_queries: List[str],
+    ) -> List[Tuple[str, str, str]]:
+        """Routes sub-queries ([0]=recency, [1]=analytical, [2]=factual) to news/web search slots and horizons."""
+        queries = search_queries or [""]
+        n = len(queries)
+        q0 = queries[0 % n]
+        q1 = queries[1 % n]
+        q2 = queries[2 % n]
+
+        if query_intent == "breaking_news":
+            return [
+                ("news", q0, "d" if search_timelimit == "d" else "w"),
+                ("news", q1, "w"),
+                ("web", q2, "w"),
+            ]
+        if query_intent in ("financial_trend", "fundamentals", "comparison"):
+            web_tl = "all" if search_timelimit == "all" else "y"
+            return [
+                ("news", q0, "m"),
+                ("web", q1, web_tl),
+                ("web", q2, web_tl),
+            ]
+        if query_intent == "macro":
+            web_tl = "y" if search_timelimit in ("y", "all") else "m"
+            return [
+                ("news", q0, "m"),
+                ("web", q1, web_tl),
+                ("web", q2, web_tl),
+            ]
+
+        # general_finance and fallback
+        web_tl = "all" if search_timelimit == "all" else ("y" if search_timelimit == "y" else "m")
+        news_tl = "m" if search_timelimit in ("y", "all") else search_timelimit
+        return [
+            ("news", q0, news_tl),
+            ("web", q1, web_tl),
+            ("web", q2, web_tl),
+        ]
+
+    @staticmethod
+    def _format_large_number(val: Optional[float], currency: str = "INR") -> str:
+        """Formats large financial figures into compact readable units."""
+        if val is None:
+            return "N/A"
+        curr = (currency or "INR").upper()
+        if curr == "INR":
+            if abs(val) >= 1e7:
+                return f"INR {val / 1e7:,.2f} Cr"
+            if abs(val) >= 1e5:
+                return f"INR {val / 1e5:,.2f} L"
+            return f"INR {val:,.2f}"
+        if abs(val) >= 1e12:
+            return f"{curr} {val / 1e12:,.2f}T"
+        if abs(val) >= 1e9:
+            return f"{curr} {val / 1e9:,.2f}B"
+        if abs(val) >= 1e6:
+            return f"{curr} {val / 1e6:,.2f}M"
+        return f"{curr} {val:,.2f}"
+
+    @classmethod
+    def _format_market_data_block(
+        cls,
+        summary: Optional[StockFinancialSummary],
+        quote: Optional[StockQuote],
+    ) -> Optional[str]:
+        """Formats structured StockFinancialSummary or fallback StockQuote into a [Market Data] context block."""
+        if summary is not None:
+            curr = summary.currency or "INR"
+            lines = [f"[Market Data] Structured Market & Financial Summary for {summary.company_name} ({summary.ticker}):"]
+
+            if summary.current_price is not None:
+                chg_str = ""
+                if summary.change is not None and summary.change_percent is not None:
+                    chg_str = f" ({summary.change:+.2f} / {summary.change_percent:+.2f}%)"
+                lines.append(f"- Live Price: {curr} {summary.current_price:.2f}{chg_str}")
+
+            if summary.day_low is not None or summary.day_high is not None or summary.year_low is not None or summary.year_high is not None:
+                lines.append(
+                    f"- Day Range: {summary.day_low if summary.day_low is not None else 'N/A'} - "
+                    f"{summary.day_high if summary.day_high is not None else 'N/A'} | "
+                    f"52-Week Range: {summary.year_low if summary.year_low is not None else 'N/A'} - "
+                    f"{summary.year_high if summary.year_high is not None else 'N/A'}"
+                )
+
+            ret = summary.returns_pct or {}
+            drawdown = ret.get("drawdown_from_2y_high")
+            if summary.high_2y is not None or drawdown is not None:
+                high_part = (
+                    f"{curr} {summary.high_2y:.2f}" + (f" (on {summary.high_2y_date})" if summary.high_2y_date else "")
+                    if summary.high_2y is not None
+                    else "N/A"
+                )
+                dd_part = f"{drawdown:+.2f}%" if drawdown is not None else "N/A"
+                lines.append(f"- 2-Year High: {high_part} | Drawdown from 2Y High: {dd_part}")
+
+            horizon_parts = []
+            for label in ("1M", "3M", "6M", "YTD", "1Y", "2Y"):
+                val = ret.get(label)
+                if val is not None:
+                    horizon_parts.append(f"{label}: {val:+.2f}%")
+            if horizon_parts:
+                lines.append(f"- Multi-Horizon Price Returns: {' | '.join(horizon_parts)}")
+
+            f = summary.fundamentals or {}
+            if f:
+                fund_items = []
+                if f.get("sector") or f.get("industry"):
+                    fund_items.append(f"Sector: {f.get('sector') or 'N/A'} ({f.get('industry') or 'N/A'})")
+                if f.get("market_cap") is not None:
+                    fund_items.append(f"Market Cap: {cls._format_large_number(f.get('market_cap'), curr)}")
+                if f.get("pe_ratio") is not None:
+                    fund_items.append(f"P/E: {f['pe_ratio']:.2f}")
+                if f.get("forward_pe") is not None:
+                    fund_items.append(f"Forward P/E: {f['forward_pe']:.2f}")
+                if f.get("pb_ratio") is not None:
+                    fund_items.append(f"P/B: {f['pb_ratio']:.2f}")
+                if f.get("eps") is not None:
+                    fund_items.append(f"EPS: {f['eps']:.2f}")
+                if f.get("roe") is not None:
+                    fund_items.append(f"ROE: {f['roe'] * 100.0:.2f}%")
+                if f.get("debt_to_equity") is not None:
+                    fund_items.append(f"Debt/Equity: {f['debt_to_equity']:.2f}")
+                if f.get("gross_margins") is not None:
+                    fund_items.append(f"Gross Margin: {f['gross_margins'] * 100.0:.2f}%")
+                if f.get("operating_margins") is not None:
+                    fund_items.append(f"Operating Margin: {f['operating_margins'] * 100.0:.2f}%")
+                if f.get("profit_margins") is not None:
+                    fund_items.append(f"Profit Margin: {f['profit_margins'] * 100.0:.2f}%")
+                if f.get("free_cash_flow") is not None:
+                    fund_items.append(f"Free Cash Flow: {cls._format_large_number(f.get('free_cash_flow'), curr)}")
+                if f.get("target_mean_price") is not None:
+                    fund_items.append(f"Analyst Target Mean: {curr} {f['target_mean_price']:.2f}")
+                if f.get("recommendation_key"):
+                    fund_items.append(f"Consensus: {f['recommendation_key']}")
+                if fund_items:
+                    lines.append(f"- Key Fundamentals: {' | '.join(fund_items)}")
+
+            if summary.annual_financials:
+                lines.append("")
+                lines.append(f"#### Annual Income Statement ({curr}, recent fiscal years)")
+                lines.append("| Fiscal Period | Revenue | Operating Income | Net Income |")
+                lines.append("| --- | --- | --- | --- |")
+                for row in summary.annual_financials[:4]:
+                    lines.append(
+                        f"| {row.period} | {cls._format_large_number(row.revenue, curr)} | "
+                        f"{cls._format_large_number(row.operating_income, curr)} | "
+                        f"{cls._format_large_number(row.net_income, curr)} |"
+                    )
+
+            if summary.quarterly_financials:
+                lines.append("")
+                lines.append(f"#### Quarterly Income Statement ({curr}, recent quarters)")
+                lines.append("| Quarter End | Revenue | Operating Income | Net Income |")
+                lines.append("| --- | --- | --- | --- |")
+                for row in summary.quarterly_financials[:4]:
+                    lines.append(
+                        f"| {row.period} | {cls._format_large_number(row.revenue, curr)} | "
+                        f"{cls._format_large_number(row.operating_income, curr)} | "
+                        f"{cls._format_large_number(row.net_income, curr)} |"
+                    )
+
+            return "\n".join(lines)
+
+        if quote is not None:
+            return (
+                f"[Market Data] Real-Time Market Quote for {quote.company_name} ({quote.ticker}):\n"
+                f"- Price: {quote.currency} {quote.current_price:.2f} ({quote.change:+.2f} / {quote.change_percent:+.2f}%)\n"
+                f"- Day Range: {quote.day_low} - {quote.day_high} | 52-Week Range: {quote.year_low} - {quote.year_high}\n"
+                f"- P/E Ratio: {quote.pe_ratio or 'N/A'} | Market Cap: {quote.market_cap or 'N/A'}\n"
+            )
+
+        return None
+
+    def _build_passages_with_fallback(
+        self,
+        citations_to_scrape: List[SourceCitation],
+        scraped_docs: List[ScrapedDocument],
+    ) -> List[PassageChunk]:
+        """
+        Builds passage chunks per citation, matching redirected URLs cleanly and falling back
+        to Title + Snippet whenever a scrape fails or extracts < 100 chars.
+        """
+        settings = get_settings()
+        passages: List[PassageChunk] = []
+
+        matched_docs: Dict[int, ScrapedDocument] = {}
+        used_doc_indices = set()
+
+        def _norm(u: Optional[str]) -> str:
+            return (u or "").strip().rstrip("/")
+
+        # Pass 1: exact / normalized URL match (including optional final_url attribute)
+        for cit_idx, cit in enumerate(citations_to_scrape):
+            cit_norm = _norm(cit.url)
+            if not cit_norm:
+                continue
+            for doc_idx, doc in enumerate(scraped_docs):
+                if doc_idx in used_doc_indices:
+                    continue
+                doc_norm = _norm(doc.url)
+                final_norm = _norm(getattr(doc, "final_url", None))
+                if doc_norm == cit_norm or (final_norm and final_norm == cit_norm):
+                    matched_docs[cit_idx] = doc
+                    used_doc_indices.add(doc_idx)
+                    break
+
+        # Pass 2: positional pairing for redirected URLs when lengths align
+        if len(scraped_docs) == len(citations_to_scrape):
+            for idx, doc in enumerate(scraped_docs):
+                if idx not in matched_docs and idx not in used_doc_indices:
+                    matched_docs[idx] = doc
+                    used_doc_indices.add(idx)
+
+        # Pass 3: substring URL match fallback
+        for cit_idx, cit in enumerate(citations_to_scrape):
+            if cit_idx in matched_docs or not cit.url:
+                continue
+            for doc_idx, doc in enumerate(scraped_docs):
+                if doc_idx in used_doc_indices or not doc.url:
+                    continue
+                if cit.url in doc.url or doc.url in cit.url:
+                    matched_docs[cit_idx] = doc
+                    used_doc_indices.add(doc_idx)
+                    break
+
+        for cit_idx, cit in enumerate(citations_to_scrape):
+            doc = matched_docs.get(cit_idx)
+            if doc and not cit.publication_date and doc.published_date:
+                cit.publication_date = doc.published_date
+
+            body = (doc.content or "").strip() if doc else ""
+            if doc and doc.success and len(body) >= 100:
+                chunks = self._chunk_text(
+                    body,
+                    chunk_size=settings.RAG_CHUNK_SIZE,
+                    overlap=settings.RAG_CHUNK_OVERLAP,
+                )
+                for idx, text_chunk in enumerate(chunks[:8]):
+                    passages.append(
+                        PassageChunk(
+                            text=text_chunk,
+                            source=cit,
+                            score=0.0,
+                            chunk_index=idx,
+                        )
+                    )
+            else:
+                snippet = (cit.snippet or "").strip()
+                if snippet:
+                    passages.append(
+                        PassageChunk(
+                            text=f"Title: {cit.title}\n{snippet}",
+                            source=cit,
+                            score=0.0,
+                            chunk_index=0,
+                        )
+                    )
+                elif doc and doc.success and body:
+                    passages.append(
+                        PassageChunk(
+                            text=body,
+                            source=cit,
+                            score=0.0,
+                            chunk_index=0,
+                        )
+                    )
+
+        logger.info(
+            f"[WebRAGService] Built {len(passages)} candidate passage chunk(s) across "
+            f"{len(citations_to_scrape)} citation(s) (with per-citation snippet fallback)."
+        )
+        return passages
+
     async def stream(
         self,
         request: RAGQueryRequest,
@@ -183,16 +460,39 @@ class WebRAGService:
             yield SSEMessage(event="complete", data=complete_payload)
             return
 
-        # Step 2: Fetch Live Stock Quote concurrently in background
-        async def _timed_quote(ticker: str):
-            t0 = time.perf_counter()
-            quote = await self.market.get_quote(ticker)
-            return quote, self._ms_since(t0)
+        # Step 2: Fetch Structured Financial Summary or Live Stock Quote concurrently in background
+        query_intent = getattr(analysis, "query_intent", None) or "general_finance"
+        search_timelimit = getattr(analysis, "search_timelimit", None) or "m"
+        use_financial_summary = bool(
+            analysis.detected_ticker
+            and (
+                query_intent in ("financial_trend", "fundamentals", "comparison")
+                or analysis.requires_market_data
+            )
+        )
 
-        quote_task = None
+        async def _timed_market_data(ticker: str, fetch_summary: bool):
+            t0 = time.perf_counter()
+            summary: Optional[StockFinancialSummary] = None
+            quote: Optional[StockQuote] = None
+            if fetch_summary:
+                try:
+                    summary = await self.market.get_financial_summary(ticker)
+                except Exception as e:
+                    logger.warning(f"[WebRAGService] Financial summary fetch error for {ticker}: {e}")
+                if summary is None:
+                    quote = await self.market.get_quote(ticker)
+            else:
+                quote = await self.market.get_quote(ticker)
+            return summary, quote, self._ms_since(t0)
+
+        market_task = None
         if analysis.detected_ticker:
-            logger.info(f"[WebRAGService] Ticker '{analysis.detected_ticker}' detected. Dispatching live quote fetch.")
-            quote_task = asyncio.create_task(_timed_quote(analysis.detected_ticker))
+            logger.info(
+                f"[WebRAGService] Ticker '{analysis.detected_ticker}' detected "
+                f"(intent={query_intent}, use_financial_summary={use_financial_summary}). Dispatching market data fetch."
+            )
+            market_task = asyncio.create_task(_timed_market_data(analysis.detected_ticker, use_financial_summary))
 
         # Step 2.5: Check LanceDB Semantic News Cache
         cached_passages: List[PassageChunk] = []
@@ -250,21 +550,22 @@ class WebRAGService:
                 timings.cache_lookup_ms = self._ms_since(t_cache)
 
         if not is_cache_hit:
-            # Step 3: Multi-Query Search with Candidate Expansion
+            # Step 3: Multi-Query Search with Intent-Routed Horizon Expansion
             yield SSEMessage(event="status", data={"step": "searching", "message": "Searching financial news and web..."})
             search_queries = analysis.sub_queries or [request.query]
             total_candidates = settings.MAX_SEARCH_CANDIDATES
             per_query_limit = max(3, total_candidates // len(search_queries) + 1)
-            timelimit = settings.SEARCH_TIMELIMIT
+            slot_specs = self._resolve_search_slots(query_intent, search_timelimit, search_queries)
+            slot_horizons = ",".join(f"{kind}:{tl}" for kind, _, tl in slot_specs)
             logger.info(
-                f"[WebRAGService] Dispatching search across {len(search_queries)} sub-queries "
-                f"(per_query_limit={per_query_limit}, timelimit={timelimit})..."
+                f"[WebRAGService] Dispatching intent-routed search across {len(slot_specs)} slots "
+                f"(intent={query_intent}, horizons={slot_horizons}, per_query_limit={per_query_limit})..."
             )
 
             t_search = time.perf_counter()
             search_cache = get_ttl_cache("search_results", max_entries=256, redis_url=settings.REDIS_URL)
             search_cache_key = hashlib.sha256(
-                f"{request.country}|{timelimit}|{per_query_limit}|{'||'.join(search_queries)}".encode()
+                f"{request.country}|{query_intent}|{slot_horizons}|{per_query_limit}|{'||'.join(search_queries)}".encode()
             ).hexdigest()[:24]
             cached_citations = (
                 await search_cache.get(search_cache_key)
@@ -278,10 +579,12 @@ class WebRAGService:
                 timings.search_cache_hit = True
             else:
                 search_tasks = [
-                    self.search_engine.search_news(q, max_results=per_query_limit, country=request.country, timelimit=timelimit)
-                    for q in search_queries[:2]
-                ] + [
-                    self.search_engine.search(search_queries[-1], max_results=per_query_limit, country=request.country, timelimit=timelimit)
+                    (
+                        self.search_engine.search_news(q_slot, max_results=per_query_limit, country=request.country, timelimit=slot_tl)
+                        if kind == "news"
+                        else self.search_engine.search(q_slot, max_results=per_query_limit, country=request.country, timelimit=slot_tl)
+                    )
+                    for kind, q_slot, slot_tl in slot_specs
                 ]
                 search_results_nested = await asyncio.gather(*search_tasks, return_exceptions=True)
 
@@ -311,7 +614,8 @@ class WebRAGService:
                 citations_to_scrape = self.reranker.pre_filter_citations(
                     query=request.query,
                     citations=all_citations,
-                    top_k=max_to_scrape
+                    top_k=max_to_scrape,
+                    query_intent=query_intent,
                 )
             else:
                 citations_to_scrape = all_citations[:max_to_scrape]
@@ -321,7 +625,6 @@ class WebRAGService:
             for idx, cit in enumerate(citations_to_scrape, start=1):
                 cit.id = idx
 
-            citations_map = {c.url: c for c in citations_to_scrape}
             timings.urls_scraped = len(citations_to_scrape)
             logger.info(
                 f"[WebRAGService] Pre-filtered {len(all_citations)} candidates down to "
@@ -343,48 +646,30 @@ class WebRAGService:
             timings.scrape_ms = self._ms_since(t_scrape)
             timings.scrape_success_count = sum(1 for d in scraped_docs if d.success and d.content)
 
-            # Step 5.5: Propagate any discovered metadata dates back to citations
-            for doc in scraped_docs:
-                if doc.published_date and doc.url in citations_map:
-                    if not citations_map[doc.url].publication_date:
-                        citations_map[doc.url].publication_date = doc.published_date
-
-            # Step 6: Passage Extraction and Freshness Reranking
+            # Step 6: Passage Extraction with Per-Citation Snippet Fallback & Intent-Aware Freshness Reranking
             t_chunk = time.perf_counter()
-            passages = self._extract_passages(scraped_docs, citations_map)
-            
-            # If scraper failed to extract full text, build fallback passages from search snippets
-            if not passages and citations_to_scrape:
-                logger.info("[WebRAGService] No article bodies extracted. Falling back to search snippets for passage pool.")
-                for c in citations_to_scrape:
-                    if c.snippet:
-                        passages.append(
-                            PassageChunk(
-                                text=f"Title: {c.title}\n{c.snippet}",
-                                source=c,
-                                score=1.0,
-                                chunk_index=0
-                            )
-                        )
+            passages = self._build_passages_with_fallback(citations_to_scrape, scraped_docs)
             timings.chunk_extract_ms = self._ms_since(t_chunk)
             timings.passages_extracted = len(passages)
 
             # Rerank and diversify passages
-            logger.info(f"[WebRAGService] Reranking {len(passages)} passages with freshness decay...")
+            logger.info(f"[WebRAGService] Reranking {len(passages)} passages with freshness decay (intent={query_intent})...")
             t_rerank = time.perf_counter()
             if isinstance(self.reranker, HybridReranker):
                 selected_passages = await self.reranker.rerank(
                     query=request.query,
                     passages=passages,
                     top_k=5,
-                    max_per_domain=2
+                    max_per_domain=2,
+                    query_intent=query_intent,
                 )
             else:
                 selected_passages = self.reranker.rerank(
                     query=request.query,
                     passages=passages,
                     top_k=5,
-                    max_per_domain=2
+                    max_per_domain=2,
+                    query_intent=query_intent,
                 )
             timings.rerank_ms = self._ms_since(t_rerank)
             timings.passages_selected = len(selected_passages)
@@ -411,16 +696,26 @@ class WebRAGService:
                 except Exception as e:
                     logger.warning(f"[WebRAGService] Background caching dispatch failed: {e}")
 
-        # Await real-time quote if initiated
+        # Await structured financial summary or real-time quote if initiated
+        financial_summary: Optional[StockFinancialSummary] = None
         live_quote: Optional[StockQuote] = None
-        if quote_task:
+        if market_task:
             try:
-                live_quote, actual_quote_ms = await quote_task
+                financial_summary, live_quote, actual_quote_ms = await market_task
                 timings.quote_ms = actual_quote_ms
-                if live_quote:
-                    logger.info(f"[WebRAGService] Live quote retrieved for {live_quote.ticker}: {live_quote.currency} {live_quote.current_price:.2f}")
+                if financial_summary:
+                    logger.info(
+                        f"[WebRAGService] Financial summary retrieved for {financial_summary.ticker}: "
+                        f"price={financial_summary.current_price}, annual_rows={len(financial_summary.annual_financials)}, "
+                        f"quarterly_rows={len(financial_summary.quarterly_financials)}"
+                    )
+                elif live_quote:
+                    logger.info(
+                        f"[WebRAGService] Live quote retrieved for {live_quote.ticker}: "
+                        f"{live_quote.currency} {live_quote.current_price:.2f}"
+                    )
             except Exception as e:
-                logger.warning(f"[WebRAGService] Failed to retrieve live quote for {analysis.detected_ticker}: {e}")
+                logger.warning(f"[WebRAGService] Failed to retrieve market data for {analysis.detected_ticker}: {e}")
 
         timings.retrieval_total_ms = self._ms_since(pipeline_perf)
 
@@ -440,14 +735,9 @@ class WebRAGService:
 
         # Step 7: Construct Grounded Financial Prompt
         context_parts = []
-        if live_quote:
-            quote_text = (
-                f"### Real-Time Market Quote for {live_quote.company_name} ({live_quote.ticker}):\n"
-                f"- Price: {live_quote.currency} {live_quote.current_price:.2f} ({live_quote.change:+.2f} / {live_quote.change_percent:+.2f}%)\n"
-                f"- Day Range: {live_quote.day_low} - {live_quote.day_high} | 52-Week Range: {live_quote.year_low} - {live_quote.year_high}\n"
-                f"- P/E Ratio: {live_quote.pe_ratio or 'N/A'} | Market Cap: {live_quote.market_cap or 'N/A'}\n"
-            )
-            context_parts.append(quote_text)
+        market_data_block = self._format_market_data_block(financial_summary, live_quote)
+        if market_data_block:
+            context_parts.append(market_data_block)
 
         for p in selected_passages:
             pub_date = p.source.publication_date if p.source and p.source.publication_date else "Unknown Date"
@@ -462,16 +752,20 @@ class WebRAGService:
 
         system_instruction = (
             "You are MarketMind AI, a senior institutional financial analyst and market intelligence assistant. "
-            "Your role is to synthesize financial news, equity movements, and macroeconomic reports into clear, rigorous, "
-            "objective insights.\n\n"
-            "STRICT CITATION RULES:\n"
-            "1. Every factual claim, number, date, or assertion MUST be supported by a citation tag corresponding "
-            "to the source, e.g. [1], [2], or [1, 3].\n"
-            "2. When conflicting facts, financial metrics, or guidance arise across sources, prioritize the more recently published information.\n"
-            "3. Never hallucinate numbers, prices, or percentages not provided in the context.\n"
-            "4. If real-time market data is provided, highlight the current price and day change prominently.\n"
-            "5. Organize your response with clear Markdown headings, bullet points for key takeaways, and a concise summary conclusion.\n"
-            "6. Maintain an objective, institutional tone."
+            "Your role is to synthesize financial news, equity movements, structured market financials, and macroeconomic reports "
+            "into clear, rigorous, objective insights.\n\n"
+            "STRICT CITATION & GROUNDING RULES:\n"
+            "1. Every factual claim, number, date, or assertion MUST be supported by a citation tag: cite [Market Data] "
+            "directly for structured prices, multi-horizon returns, fundamentals, and income statement figures, and cite "
+            "web source indices such as [1], [2], or [1, 3] alongside [Market Data] when combining quantitative market data "
+            "with news/qualitative drivers.\n"
+            "2. Lead directly with concrete quantitative trends, multi-year financial trajectory, and key drivers present in "
+            "[Market Data] and retrieved sources—do NOT open with defensive disclaimers about missing data.\n"
+            "3. When conflicting facts, financial metrics, or guidance arise across sources, prioritize the more recently published information.\n"
+            "4. Never hallucinate numbers, prices, or percentages not provided in the context.\n"
+            "5. If real-time market data is provided, highlight the current price, day change, and relevant return horizons prominently.\n"
+            "6. Organize your response with clear Markdown headings, bullet points for key takeaways, and a concise summary conclusion.\n"
+            "7. Maintain an objective, institutional tone."
         )
 
         user_prompt = f"""Question: {request.query}
@@ -479,7 +773,7 @@ class WebRAGService:
 Context Information:
 {full_context or "No detailed article text could be extracted. Use source snippets if available."}
 
-Provide a comprehensive, well-structured financial analysis addressing the question with strict [X] source citations.
+Provide a comprehensive, well-structured financial analysis addressing the question, citing [Market Data] for structured market/financial metrics and [X] for web sources.
 """
 
         # Step 8: Stream Synthesis Tokens

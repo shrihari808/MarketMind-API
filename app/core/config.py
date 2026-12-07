@@ -89,7 +89,7 @@ class Settings(BaseSettings):
         description="Maximum number of candidate URLs scraped concurrently by Trafilatura"
     )
     SCRAPER_TIMEOUT_SECONDS: float = Field(
-        default=3.0,
+        default=5.0,
         description="Hard per-URL timeout (seconds) for fetching and extracting web articles"
     )
     SCRAPER_MAX_CONCURRENCY: int = Field(
@@ -99,6 +99,14 @@ class Settings(BaseSettings):
     QUOTE_TIMEOUT_SECONDS: float = Field(
         default=2.5,
         description="Hard timeout (seconds) for live market quote fetch in Web RAG"
+    )
+    FINANCIAL_SUMMARY_CACHE_TTL_SECONDS: int = Field(
+        default=900,
+        description="TTL (seconds) for cached structured financial summaries (15 mins)"
+    )
+    FINANCIAL_SUMMARY_TIMEOUT_SECONDS: float = Field(
+        default=8.0,
+        description="Hard timeout (seconds) for structured financial summary fetch in Web RAG"
     )
     RAG_CHUNK_SIZE: int = Field(default=400, description="Word chunk size for document passages")
     RAG_CHUNK_OVERLAP: int = Field(default=50, description="Overlap between consecutive passage chunks")

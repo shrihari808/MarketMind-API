@@ -115,7 +115,13 @@ class BraveSearcher(SearchEngine):
             return []
 
         settings = get_settings()
-        effective_timelimit = timelimit if timelimit is not None else settings.SEARCH_TIMELIMIT
+        explicit_all = isinstance(timelimit, str) and timelimit.strip().lower() == "all"
+        if explicit_all:
+            effective_timelimit = None
+        elif timelimit is not None:
+            effective_timelimit = timelimit
+        else:
+            effective_timelimit = settings.SEARCH_TIMELIMIT
         freshness = _map_brave_freshness(effective_timelimit)
 
         headers = {
@@ -176,9 +182,14 @@ class BraveSearcher(SearchEngine):
             return []
 
         settings = get_settings()
-        effective_timelimit = timelimit if timelimit is not None else settings.SEARCH_TIMELIMIT
-        # Default to 'pw' (past week) for news if not specified
-        freshness = _map_brave_freshness(effective_timelimit) or "pw"
+        explicit_all = isinstance(timelimit, str) and timelimit.strip().lower() == "all"
+        if explicit_all:
+            effective_timelimit = None
+            freshness = None
+        else:
+            effective_timelimit = timelimit if timelimit is not None else settings.SEARCH_TIMELIMIT
+            # Default to 'pw' (past week) for news if not specified
+            freshness = _map_brave_freshness(effective_timelimit) or "pw"
 
         headers = {
             "Accept": "application/json",
@@ -189,8 +200,9 @@ class BraveSearcher(SearchEngine):
             "count": min(max_results, 20),
             "country": country.lower(),
             "result_filter": "news",
-            "freshness": freshness
         }
+        if freshness:
+            params["freshness"] = freshness
 
         logger.info(f"Executing Brave news search: '{query}' (country={country.lower()}, freshness={freshness})")
         try:

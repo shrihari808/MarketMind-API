@@ -52,7 +52,8 @@ class BM25Reranker:
         query: str,
         passages: List[PassageChunk],
         top_k: int = 5,
-        max_per_domain: int = 2
+        max_per_domain: int = 2,
+        query_intent: Optional[str] = None
     ) -> List[PassageChunk]:
         """
         Scores passages using BM25Okapi and applies domain diversification.
@@ -169,9 +170,15 @@ class FreshnessReranker(BM25Reranker):
         q_lower = query.lower()
         return any(term in q_lower for term in cls.TIME_SENSITIVE_TERMS)
 
-    def _effective_floor(self, query: str) -> float:
+    def _effective_floor(self, query: str, query_intent: Optional[str] = None) -> float:
         if self._explicit_floor:
             return self.relevance_floor
+        if query_intent == "breaking_news":
+            return self.relevance_floor
+        if query_intent in ("financial_trend", "fundamentals", "comparison"):
+            return max(self.relevance_floor, 0.94)
+        if query_intent == "macro":
+            return max(self.relevance_floor, 0.90)
         if self.is_time_sensitive_query(query):
             return self.relevance_floor
         # Preserve evergreen/undated fundamental documents with a gentle recency tie-breaker
@@ -246,7 +253,8 @@ class FreshnessReranker(BM25Reranker):
         self,
         query: str,
         citations: List[SourceCitation],
-        top_k: int = 12
+        top_k: int = 12,
+        query_intent: Optional[str] = None
     ) -> List[SourceCitation]:
         """
         Pre-filters search citations down to top_k URLs to scrape
@@ -271,7 +279,7 @@ class FreshnessReranker(BM25Reranker):
             max_per_domain=999,
         )
         max_bm25 = max([p.score for p in bm25_scored] or [1.0]) or 1.0
-        floor = self._effective_floor(query)
+        floor = self._effective_floor(query, query_intent=query_intent)
 
         scored = []
         for p in bm25_scored:
@@ -292,7 +300,8 @@ class FreshnessReranker(BM25Reranker):
         query: str,
         passages: List[PassageChunk],
         top_k: int = 5,
-        max_per_domain: int = 2
+        max_per_domain: int = 2,
+        query_intent: Optional[str] = None
     ) -> List[PassageChunk]:
         """
         Reranks passage chunks by combining BM25 relevance with bounded intent-aware recency boost.
@@ -313,7 +322,7 @@ class FreshnessReranker(BM25Reranker):
         if max_bm25 <= 0:
             max_bm25 = 1.0
 
-        floor = self._effective_floor(query)
+        floor = self._effective_floor(query, query_intent=query_intent)
 
         # 2. Bounded Intent-Aware Freshness Boost
         freshness_scored: List[PassageChunk] = []
@@ -380,7 +389,8 @@ class HybridReranker:
         query: str,
         passages: List[PassageChunk],
         top_k: int = 5,
-        max_per_domain: int = 2
+        max_per_domain: int = 2,
+        query_intent: Optional[str] = None
     ) -> List[PassageChunk]:
         """
         Performs hybrid reranking using BM25, Gemini embeddings, and rational freshness decay.
@@ -396,7 +406,8 @@ class HybridReranker:
             query=query,
             passages=passages,
             top_k=min(len(passages), top_k * 3),
-            max_per_domain=max_per_domain * 2
+            max_per_domain=max_per_domain * 2,
+            query_intent=query_intent
         )
 
         # If no LLMClient configured, return pure BM25 results
@@ -423,7 +434,7 @@ class HybridReranker:
                 max_bm25 = 1.0
 
             hybrid_scored: List[PassageChunk] = []
-            floor = self.bm25._effective_floor(query)
+            floor = self.bm25._effective_floor(query, query_intent=query_intent)
             for passage, p_emb in zip(candidate_pool, passage_embs):
                 sim = self._cosine_similarity(query_emb, p_emb)
                 norm_bm25 = passage.score / max_bm25

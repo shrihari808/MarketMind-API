@@ -89,6 +89,17 @@ class SSEMessage(BaseModel):
         return f"event: {self.event}\ndata: {json.dumps(self.data)}\n\n"
 
 
+QueryIntent = Literal[
+    "breaking_news",
+    "financial_trend",
+    "fundamentals",
+    "comparison",
+    "macro",
+    "general_finance",
+]
+SearchTimelimit = Literal["d", "w", "m", "y", "all"]
+
+
 class QueryAnalysisResult(BaseModel):
     """Output of the financial query analyzer."""
     is_financial: bool = Field(default=True, description="Whether query relates to finance, stocks, economy, or business")
@@ -96,6 +107,14 @@ class QueryAnalysisResult(BaseModel):
     detected_ticker: Optional[str] = Field(default=None, description="Resolved ticker symbol if found (e.g. RELIANCE.NS, AAPL)")
     company_name: Optional[str] = Field(default=None, description="Extracted company name if present")
     requires_market_data: bool = Field(default=False, description="True if real-time price or fundamentals are needed")
+    query_intent: QueryIntent = Field(
+        default="general_finance",
+        description="Classified financial query intent for retrieval horizon and reranking"
+    )
+    search_timelimit: SearchTimelimit = Field(
+        default="m",
+        description="Recommended search freshness horizon: 'd' | 'w' | 'm' | 'y' | 'all'"
+    )
     sub_queries: List[str] = Field(default_factory=list, description="Targeted sub-queries for multi-angle retrieval")
     target_date: Optional[str] = Field(default=None, description="Extracted date or time constraint if specified")
     reformulated_query: Optional[str] = Field(default=None, description="Context-enriched query if it was a follow-up")

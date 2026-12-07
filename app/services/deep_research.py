@@ -97,10 +97,10 @@ class DeepResearchService:
         logger.info(f"[DeepResearchService] Conducting multi-angle web searches for '{company_name}' across {len(search_queries)} queries...")
         per_query_limit = max(2, settings.MAX_SEARCH_RESULTS // 2)
         search_tasks = [
-            self.search_engine.search_news(q, max_results=per_query_limit, country=country)
+            self.search_engine.search_news(q, max_results=per_query_limit, country=country, timelimit="m")
             for q in search_queries[:2]
         ] + [
-            self.search_engine.search(q, max_results=per_query_limit, country=country)
+            self.search_engine.search(q, max_results=per_query_limit, country=country, timelimit="y")
             for q in search_queries[2:]
         ]
 

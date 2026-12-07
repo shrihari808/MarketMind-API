@@ -102,7 +102,12 @@ class RedditRAGService:
         search_query = self._build_search_query(topic, country)
         logger.info(f"[RedditRAGService] Searching Reddit discussions for topic='{topic}': query='{search_query}'")
 
-        citations = await self.search_engine.search(search_query, max_results=settings.MAX_SEARCH_RESULTS, country=country)
+        citations = await self.search_engine.search(
+            search_query,
+            max_results=settings.MAX_SEARCH_RESULTS,
+            country=country,
+            timelimit="m",
+        )
         reddit_citations = [c for c in citations if "reddit.com/r/" in c.url][:4]
 
         if not reddit_citations:
@@ -190,7 +195,7 @@ Synthesize a comprehensive sentiment report with:
         )
 
         search_query = self._build_search_query(topic, country)
-        citations = await self.search_engine.search(search_query, max_results=5, country=country)
+        citations = await self.search_engine.search(search_query, max_results=5, country=country, timelimit="m")
         reddit_citations = [c for c in citations if "reddit.com" in c.url] or citations[:3]
 
         yield SSEMessage(

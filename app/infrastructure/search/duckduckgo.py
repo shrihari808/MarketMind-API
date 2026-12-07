@@ -81,7 +81,13 @@ class DuckDuckGoSearcher(SearchEngine):
     ) -> List[SourceCitation]:
         """Performs a general web search via DuckDuckGo with freshness control and fallback."""
         settings = get_settings()
-        effective_timelimit = timelimit if timelimit is not None else settings.SEARCH_TIMELIMIT
+        explicit_all = isinstance(timelimit, str) and timelimit.strip().lower() == "all"
+        if explicit_all:
+            effective_timelimit = None
+        elif timelimit is not None:
+            effective_timelimit = timelimit
+        else:
+            effective_timelimit = settings.SEARCH_TIMELIMIT
         region = self._get_region(country)
         logger.info(f"Executing DuckDuckGo web search: '{query}' (region={region}, timelimit={effective_timelimit})")
 
@@ -131,7 +137,13 @@ class DuckDuckGoSearcher(SearchEngine):
     ) -> List[SourceCitation]:
         """Performs a recency-focused news search via DuckDuckGo with progressive time fallback."""
         settings = get_settings()
-        effective_timelimit = timelimit if timelimit is not None else settings.SEARCH_TIMELIMIT
+        explicit_all = isinstance(timelimit, str) and timelimit.strip().lower() == "all"
+        if explicit_all:
+            effective_timelimit = None
+        elif timelimit is not None:
+            effective_timelimit = timelimit
+        else:
+            effective_timelimit = settings.SEARCH_TIMELIMIT
         region = self._get_region(country)
         logger.info(f"Executing DuckDuckGo news search: '{query}' (region={region}, timelimit={effective_timelimit})")
 

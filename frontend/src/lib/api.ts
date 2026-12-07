@@ -112,12 +112,13 @@ export const api = {
   getDashboard: async (
     country: string = 'IN',
     forceRefresh: boolean = false,
-    clientId?: string
+    clientId?: string,
+    signal?: AbortSignal
   ): Promise<MarketDashboardResponse> => {
     const refreshParam = forceRefresh ? '&force_refresh=true' : '';
     const raw = await request<any>(
       `/api/v2/dashboard?country=${encodeURIComponent(country)}${refreshParam}`,
-      {},
+      { signal },
       clientId
     );
     const snapshot = raw?.data || raw || {};

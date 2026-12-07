@@ -76,7 +76,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
 
   const presetTickers =
     country === 'IN'
-      ? ['RELIANCE.NS', 'TCS.NS', 'HDFCBANK.NS', 'TATAMOTORS.NS']
+      ? ['RELIANCE.NS', 'TCS.NS', 'HDFCBANK.NS', 'TMPV.NS']
       : ['NVDA', 'AAPL', 'MSFT', 'AMZN'];
 
   return (
