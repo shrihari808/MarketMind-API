@@ -13,7 +13,7 @@ interface HeaderProps {
   onToggleMobileSidebar?: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({
+export const Header: React.FC<HeaderProps> = React.memo(({
   indices = [],
   country,
   onSelectCountry,
@@ -127,4 +127,4 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
     </header>
   );
-};
+});

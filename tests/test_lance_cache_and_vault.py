@@ -298,3 +298,192 @@ async def test_vault_api_endpoints(temp_lancedb_dir):
             assert len(list_after.json()) == 0
     finally:
         app.dependency_overrides.clear()
+
+
+# ---------------------------------------------------------------------------
+# Wave 2 Acceptance Tests: Asymmetric Embeddings, Hybrid FTS Vault,
+# Idempotent Merge-Insert Upserts, TTL Pruning & Intent Cache Scoping
+# ---------------------------------------------------------------------------
+
+
+class RecordingAsymmetricLLMClient(DeterministicMockLLMClient):
+    """Records task_type and title passed to get_embeddings and returns uniform vectors."""
+
+    def __init__(self):
+        self.embed_calls = []
+
+    async def get_embeddings(
+        self,
+        texts: List[str],
+        batch_size: int = 32,
+        task_type: str = None,
+        title: str = None,
+    ) -> List[List[float]]:
+        self.embed_calls.append({"texts": list(texts), "task_type": task_type, "title": title})
+        # Uniform vectors so lexical FTS/BM25 must differentiate exact identifiers
+        return [[0.5] * 768 for _ in texts]
+
+
+@pytest.mark.asyncio
+async def test_asymmetric_embeddings_task_types_and_title(temp_lancedb_dir):
+    llm = RecordingAsymmetricLLMClient()
+    store = LanceVectorStore(llm_client=llm, db_uri=temp_lancedb_dir)
+
+    await store.add_documents(
+        [ScrapedDocument(url="https://example.com/a", title="Doc A", content="Revenue grew 15% YoY.")],
+        collection_name="generic_docs",
+    )
+    assert llm.embed_calls[-1]["task_type"] == "RETRIEVAL_DOCUMENT"
+
+    await store.query_similar("Revenue growth", collection_name="generic_docs", top_k=2)
+    assert llm.embed_calls[-1]["task_type"] == "RETRIEVAL_QUERY"
+
+    await store.add_news_passages(
+        [{"text": "RBI keeps repo rate unchanged at 6.5%.", "url": "https://rbi.org/1", "title": "RBI Policy", "domain": "rbi.org"}],
+        ticker="NIFTY",
+        query_intent="macro",
+    )
+    assert llm.embed_calls[-1]["task_type"] == "RETRIEVAL_DOCUMENT"
+
+    await store.query_news_cache("RBI repo rate", min_timestamp=0.0, ticker="NIFTY", query_intent="macro")
+    assert llm.embed_calls[-1]["task_type"] == "RETRIEVAL_QUERY"
+
+    await store.add_filing_chunks(
+        [{"page_number": 1, "text": "Q2 FY27 revenue and IND-AS 116 lease disclosures."}],
+        metadata={"doc_id": "doc-asym-1", "ticker": "TMPV.NS", "title": "TMPV Q2 FY27 Report", "doc_type": "10-Q", "fiscal_year": 2027},
+    )
+    assert llm.embed_calls[-1]["task_type"] == "RETRIEVAL_DOCUMENT"
+    assert llm.embed_calls[-1]["title"] == "TMPV Q2 FY27 Report"
+
+    await store.query_filings("IND-AS 116 lease", ticker="TMPV.NS")
+    assert llm.embed_calls[-1]["task_type"] == "RETRIEVAL_QUERY"
+
+
+@pytest.mark.asyncio
+async def test_filings_vault_hybrid_fts_exact_identifier_and_ticker_alias(temp_lancedb_dir):
+    # Uniform embeddings prove FTS BM25 + RRFReranker drives exact-identifier recall
+    llm = RecordingAsymmetricLLMClient()
+    store = LanceVectorStore(llm_client=llm, db_uri=temp_lancedb_dir)
+
+    await store.add_filing_chunks(
+        chunks=[
+            {"page_number": 1, "text": "General automotive industry overview and passenger vehicle demand commentary."},
+            {"page_number": 12, "text": "In Q2 FY27, lease liabilities under IND-AS 116 stood at INR 8,420 crore."},
+            {"page_number": 24, "text": "Capital expenditure guidance for commercial electric buses in Europe."},
+        ],
+        metadata={
+            "doc_id": "tata-legacy-doc",
+            "ticker": "TATAMOTORS.NS",
+            "title": "Tata Motors Q2 FY27 Financial Filing",
+            "doc_type": "quarterly_report",
+            "fiscal_year": 2027,
+        },
+    )
+
+    # Query with canonical TMPV.NS must match TATAMOTORS.NS via ticker alias expansion
+    results = await store.query_filings(
+        query="Q2 FY27 IND-AS 116 lease liabilities",
+        ticker="TMPV.NS",
+        top_k=3,
+    )
+    assert len(results) == 3
+    assert "IND-AS 116" in results[0]["text"]
+    assert "Q2 FY27" in results[0]["text"]
+    assert 0.0 < results[0]["score"] <= 1.0
+
+
+@pytest.mark.asyncio
+async def test_idempotent_upserts_no_duplicate_rows(temp_lancedb_dir):
+    mock_llm = DeterministicMockLLMClient()
+    store = LanceVectorStore(llm_client=mock_llm, db_uri=temp_lancedb_dir)
+
+    passages = [
+        {"text": "Infosys Q4 revenue guidance raised to 5%.", "url": "https://reuters.com/infy", "title": "Infosys Q4", "domain": "reuters.com"},
+    ]
+    await store.add_news_passages(passages=passages, ticker="INFY.NS", query_intent="financial_trend")
+    await store.add_news_passages(passages=passages, ticker="INFY.NS", query_intent="financial_trend")
+
+    news_tbl = store.db.open_table(store.NEWS_CACHE_TABLE)
+    assert news_tbl.count_rows() == 1
+
+    await store.add_filing_chunks(
+        chunks=[{"page_number": 1, "text": "Infosys FY26 annual filing revenue summary."}],
+        metadata={"doc_id": "infy-doc-1", "ticker": "INFY.NS", "title": "Infosys FY26", "doc_type": "annual_report", "fiscal_year": 2026},
+    )
+    await store.add_filing_chunks(
+        chunks=[{"page_number": 1, "text": "Infosys FY26 annual filing revenue summary updated."}],
+        metadata={"doc_id": "infy-doc-1", "ticker": "INFY.NS", "title": "Infosys FY26", "doc_type": "annual_report", "fiscal_year": 2026},
+    )
+    vault_tbl = store.db.open_table(store.FILINGS_VAULT_TABLE)
+    reg_tbl = store.db.open_table(store.VAULT_REGISTRY_TABLE)
+    assert vault_tbl.count_rows() == 1
+    assert reg_tbl.count_rows() == 1
+
+    doc = ScrapedDocument(url="https://example.com/infy", title="Infosys", content="Infosys margin outlook.")
+    await store.add_documents([doc], collection_name="test_upsert_docs")
+    await store.add_documents([doc], collection_name="test_upsert_docs")
+    docs_tbl = store.db.open_table("test_upsert_docs")
+    assert docs_tbl.count_rows() == 1
+
+
+@pytest.mark.asyncio
+async def test_news_cache_ttl_pruning_and_intent_isolation(temp_lancedb_dir):
+    import time
+
+    mock_llm = DeterministicMockLLMClient()
+    store = LanceVectorStore(llm_client=mock_llm, db_uri=temp_lancedb_dir)
+
+    # 1. Intent isolation: breaking_news entry should NOT satisfy financial_trend lookup
+    await store.add_news_passages(
+        passages=[
+            {
+                "text": "Tata Motors stock jumps 4% in intraday trade today.",
+                "url": "https://livemint.com/tata-today",
+                "title": "Tata Motors Today",
+                "domain": "livemint.com",
+            }
+        ],
+        ticker="TMPV.NS",
+        query_intent="breaking_news",
+    )
+
+    wrong_intent = await store.query_news_cache(
+        query="Tata Motors stock jumps 4% in intraday trade today.",
+        min_timestamp=0.0,
+        ticker="TMPV.NS",
+        max_distance=0.50,
+        query_intent="financial_trend",
+    )
+    assert wrong_intent == []
+
+    matching_intent = await store.query_news_cache(
+        query="Tata Motors stock jumps 4% in intraday trade today.",
+        min_timestamp=0.0,
+        ticker="TATAMOTORS.NS",
+        max_distance=0.50,
+        query_intent="breaking_news",
+    )
+    assert len(matching_intent) == 1
+
+    # 2. Expired row pruning via prune_expired_news and add_news_passages(ttl_hours=...)
+    tbl = store.db.open_table(store.NEWS_CACHE_TABLE)
+    old_ts = time.time() - (48 * 3600)
+    tbl.add([
+        {
+            "id": "old_expired_row",
+            "text": "Old stale Tata Motors headline from 48 hours ago.",
+            "url": "https://example.com/old",
+            "title": "Old News",
+            "domain": "example.com",
+            "ticker": "TMPV.NS",
+            "query_intent": "breaking_news",
+            "timestamp": old_ts,
+            "created_at": "2025-01-01T00:00:00+00:00",
+            "vector": [0.5] * 768,
+        }
+    ])
+    assert tbl.count_rows() == 2
+
+    pruned = await store.prune_expired_news(max_age_hours=24.0)
+    assert pruned == 1
+    assert store.db.open_table(store.NEWS_CACHE_TABLE).count_rows() == 1

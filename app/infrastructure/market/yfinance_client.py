@@ -1,46 +1,55 @@
 """
 Yahoo Finance Financial Market Data Adapter.
-Provides zero-cost stock quotes, indices, gainers/losers, and fundamentals via yfinance.
-Optimized for cloud environments (Render, AWS) with fast_info primary, session reuse,
-and robust tiered fallbacks to bypass crumb/rate-limiting issues.
+Provides zero-cost stock quotes, indices, batched gainers/losers, fundamentals,
+and structured financial summaries via yfinance's native curl_cffi TLS session.
 """
 
 import asyncio
-from typing import List, Optional, Dict
-import requests
+import math
+import time
+from datetime import timedelta
+from typing import Any, Dict, List, Optional, Tuple
+import pandas as pd
 import yfinance as yf
+
 from app.core.cache import get_ttl_cache
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.domain.interfaces.market import MarketDataClient
 from app.domain.schemas.market import (
-    StockQuote,
+    FinancialPeriodRow,
     MarketIndex,
-    StockMover,
+    StockFinancialSummary,
     StockFundamentals,
+    StockMover,
+    StockQuote,
 )
+
+
+def _safe_float(val: Any) -> Optional[float]:
+    """Converts a numeric value to a finite float, returning None on NaN/Inf/error."""
+    if val is None:
+        return None
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _safe_int(val: Any) -> Optional[int]:
+    """Converts a numeric value to an int if finite, returning None on NaN/Inf/error."""
+    num = _safe_float(val)
+    if num is None:
+        return None
+    try:
+        return int(num)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 class YFinanceMarketClient(MarketDataClient):
     """Yahoo Finance client executing network calls non-blockingly via asyncio.to_thread."""
-
-    _session: Optional[requests.Session] = None
-
-    @classmethod
-    def _get_session(cls) -> requests.Session:
-        """Shared session with modern browser headers for connection reuse and anti-bot bypass."""
-        if cls._session is None:
-            cls._session = requests.Session()
-            cls._session.headers.update({
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/131.0.0.0 Safari/537.36"
-                ),
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "en-US,en;q=0.9",
-            })
-        return cls._session
 
     # Common ticker dictionary for rapid Indian & US lookup
     COMMON_TICKERS: Dict[str, str] = {
@@ -87,7 +96,7 @@ class YFinanceMarketClient(MarketDataClient):
 
     # Friendly human-readable company names for benchmark stocks
     TICKER_NAMES: Dict[str, str] = {
-        # Indian Benchmark & Popular Stocks
+        # Indian Benchmark & Nifty 50 Stocks
         "RELIANCE.NS": "Reliance Industries",
         "TCS.NS": "Tata Consultancy Services",
         "HDFCBANK.NS": "HDFC Bank",
@@ -110,17 +119,43 @@ class YFinanceMarketClient(MarketDataClient):
         "ASIANPAINT.NS": "Asian Paints",
         "NTPC.NS": "NTPC Limited",
         "ONGC.NS": "ONGC",
-        # US Benchmark & Popular Stocks
+        "HCLTECH.NS": "HCL Technologies",
+        "ULTRACEMCO.NS": "UltraTech Cement",
+        "POWERGRID.NS": "Power Grid Corp",
+        "M&M.NS": "Mahindra & Mahindra",
+        "ADANIENT.NS": "Adani Enterprises",
+        "ADANIPORTS.NS": "Adani Ports",
+        "JSWSTEEL.NS": "JSW Steel",
+        "TATASTEEL.NS": "Tata Steel",
+        "COALINDIA.NS": "Coal India",
+        "BAJAJFINSV.NS": "Bajaj Finserv",
+        "NESTLEIND.NS": "Nestle India",
+        "TECHM.NS": "Tech Mahindra",
+        "INDUSINDBK.NS": "IndusInd Bank",
+        "HINDALCO.NS": "Hindalco Industries",
+        "GRASIM.NS": "Grasim Industries",
+        "DRREDDY.NS": "Dr. Reddy's Labs",
+        "CIPLA.NS": "Cipla",
+        "DIVISLAB.NS": "Divi's Laboratories",
+        "APOLLOHOSP.NS": "Apollo Hospitals",
+        "EICHERMOT.NS": "Eicher Motors",
+        "HEROMOTOCO.NS": "Hero MotoCorp",
+        "BPCL.NS": "Bharat Petroleum",
+        "TATACONSUM.NS": "Tata Consumer Products",
+        "SBILIFE.NS": "SBI Life Insurance",
+        "HDFCLIFE.NS": "HDFC Life Insurance",
+        "TRENT.NS": "Trent Limited",
+        "BEL.NS": "Bharat Electronics",
+        # US Benchmark & S&P 500 Stocks
+        "NVDA": "Nvidia",
         "AAPL": "Apple",
         "MSFT": "Microsoft",
         "GOOGL": "Alphabet (Google)",
         "AMZN": "Amazon",
-        "TSLA": "Tesla",
-        "NVDA": "Nvidia",
         "META": "Meta Platforms",
+        "TSLA": "Tesla",
         "BRK-B": "Berkshire Hathaway",
         "JPM": "JPMorgan Chase",
-        "V": "Visa",
         "LLY": "Eli Lilly",
         "AVGO": "Broadcom",
         "COST": "Costco",
@@ -128,6 +163,25 @@ class YFinanceMarketClient(MarketDataClient):
         "NFLX": "Netflix",
         "AMD": "AMD",
         "QCOM": "Qualcomm",
+        "V": "Visa",
+        "MA": "Mastercard",
+        "UNH": "UnitedHealth Group",
+        "XOM": "Exxon Mobil",
+        "HD": "Home Depot",
+        "PG": "Procter & Gamble",
+        "JNJ": "Johnson & Johnson",
+        "ABBV": "AbbVie",
+        "ORCL": "Oracle",
+        "CRM": "Salesforce",
+        "BAC": "Bank of America",
+        "CVX": "Chevron",
+        "MRK": "Merck",
+        "KO": "Coca-Cola",
+        "PEP": "PepsiCo",
+        "TMO": "Thermo Fisher Scientific",
+        "ACN": "Accenture",
+        "MCD": "McDonald's",
+        "ADBE": "Adobe",
         "TSM": "TSMC",
     }
 
@@ -147,62 +201,55 @@ class YFinanceMarketClient(MarketDataClient):
         ],
     }
 
-    # Diversified benchmark stocks to capture both gainers and losers across sectors
+    # Expanded diversified benchmark universes (Nifty 50 / S&P 500 constituents)
     BENCHMARK_TICKERS = {
         "IN": [
             "RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "ICICIBANK.NS",
             "ITC.NS", "SBIN.NS", "BHARTIARTL.NS", "LT.NS", "HINDUNILVR.NS",
-            "AXISBANK.NS", "SUNPHARMA.NS", "BAJFINANCE.NS", "MARUTI.NS", "NTPC.NS", "TITAN.NS",
+            "AXISBANK.NS", "SUNPHARMA.NS", "BAJFINANCE.NS", "MARUTI.NS", "NTPC.NS",
+            "TITAN.NS", "TMPV.NS", "KOTAKBANK.NS", "ASIANPAINT.NS", "ONGC.NS",
+            "HCLTECH.NS", "WIPRO.NS", "ULTRACEMCO.NS", "POWERGRID.NS", "M&M.NS",
+            "ADANIENT.NS", "ADANIPORTS.NS", "JSWSTEEL.NS", "TATASTEEL.NS", "COALINDIA.NS",
+            "BAJAJFINSV.NS", "NESTLEIND.NS", "TECHM.NS", "INDUSINDBK.NS", "HINDALCO.NS",
+            "GRASIM.NS", "DRREDDY.NS", "CIPLA.NS", "DIVISLAB.NS", "APOLLOHOSP.NS",
+            "EICHERMOT.NS", "HEROMOTOCO.NS", "BPCL.NS", "TATACONSUM.NS", "SBILIFE.NS",
+            "HDFCLIFE.NS", "TRENT.NS", "BEL.NS",
         ],
         "US": [
             "NVDA", "AAPL", "MSFT", "GOOGL", "AMZN",
             "META", "TSLA", "BRK-B", "JPM", "LLY",
-            "AVGO", "COST", "WMT", "NFLX",
+            "AVGO", "COST", "WMT", "NFLX", "AMD",
+            "QCOM", "V", "MA", "UNH", "XOM",
+            "HD", "PG", "JNJ", "ABBV", "ORCL",
+            "CRM", "BAC", "CVX", "MRK", "KO",
+            "PEP", "TMO", "ACN", "MCD", "ADBE",
         ],
     }
 
-    # Baseline index quotes as ultra-reliable fallbacks if Yahoo Finance API drops
-    INDEX_BASELINES = {
-        "^NSEI": (23431.35, 23414.30),
-        "^BSESN": (74798.73, 74859.00),
-        "^NSEBANK": (56542.25, 56470.60),
-        "^CNXIT": (28274.65, 28830.90),
-        "^GSPC": (5764.64, 5764.70),
-        "^DJI": (42186.69, 42371.80),
-        "^IXIC": (18244.28, 18122.10),
-        "^RUT": (2289.92, 2275.36),
+    # Canonical remapping for demerged, renamed, or legacy exchange tickers
+    TICKER_ALIASES: Dict[str, str] = {
+        "TATAMOTORS.NS": "TMPV.NS",
+        "TATAMOTORS.BO": "TMPV.NS",
+        "TATAMOTORS": "TMPV.NS",
+        "HDFC.NS": "HDFCBANK.NS",
+        "HDFC.BO": "HDFCBANK.NS",
+        "ZOMATO.NS": "ETERNAL.NS",
+        "ZOMATO.BO": "ETERNAL.NS",
+        "FB": "META",
+        "SQ": "XYZ",
     }
 
-    # Baseline mover quotes as fail-safe fallback if market is closed or API is down
-    MOVER_BASELINES = {
-        "IN": {
-            "gainers": [
-                StockMover(ticker="BHARTIARTL.NS", name="Bharti Airtel", price=1795.80, change_percent=1.42, summary="Up 1.42% today"),
-                StockMover(ticker="SBIN.NS", name="State Bank of India", price=978.50, change_percent=1.15, summary="Up 1.15% today"),
-                StockMover(ticker="LT.NS", name="Larsen & Toubro", price=3858.40, change_percent=0.85, summary="Up 0.85% today"),
-                StockMover(ticker="RELIANCE.NS", name="Reliance Industries", price=1248.50, change_percent=0.48, summary="Up 0.48% today"),
-            ],
-            "losers": [
-                StockMover(ticker="INFY.NS", name="Infosys", price=1014.50, change_percent=-1.85, summary="Down 1.85% today"),
-                StockMover(ticker="TCS.NS", name="Tata Consultancy Services", price=2087.00, change_percent=-1.40, summary="Down 1.40% today"),
-                StockMover(ticker="HDFCBANK.NS", name="HDFC Bank", price=728.90, change_percent=-0.92, summary="Down 0.92% today"),
-                StockMover(ticker="ITC.NS", name="ITC Limited", price=268.00, change_percent=-0.45, summary="Down 0.45% today"),
-            ],
-        },
-        "US": {
-            "gainers": [
-                StockMover(ticker="NVDA", name="Nvidia", price=128.40, change_percent=2.35, summary="Up 2.35% today"),
-                StockMover(ticker="AAPL", name="Apple", price=232.15, change_percent=1.20, summary="Up 1.20% today"),
-                StockMover(ticker="MSFT", name="Microsoft", price=430.50, change_percent=0.75, summary="Up 0.75% today"),
-                StockMover(ticker="GOOGL", name="Alphabet (Google)", price=165.80, change_percent=0.55, summary="Up 0.55% today"),
-            ],
-            "losers": [
-                StockMover(ticker="TSLA", name="Tesla", price=245.20, change_percent=-2.10, summary="Down 2.10% today"),
-                StockMover(ticker="AMZN", name="Amazon", price=185.30, change_percent=-1.15, summary="Down 1.15% today"),
-                StockMover(ticker="META", name="Meta Platforms", price=575.60, change_percent=-0.80, summary="Down 0.80% today"),
-            ],
-        },
+    # Demerged entity expansion for multi-ticker query analysis
+    DEMERGER_TICKERS: Dict[str, List[str]] = {
+        "tata motors": ["TMPV.NS", "TMCV.NS"],
+        "tatamotors": ["TMPV.NS", "TMCV.NS"],
     }
+
+    @classmethod
+    def _normalize_ticker(cls, ticker: str) -> str:
+        """Maps known legacy/demerged tickers to their current active Yahoo Finance symbol."""
+        upper = ticker.strip().upper()
+        return cls.TICKER_ALIASES.get(upper, upper)
 
     @classmethod
     def _get_company_name(cls, ticker: str, info_name: Optional[str] = None) -> str:
@@ -215,6 +262,10 @@ class YFinanceMarketClient(MarketDataClient):
 
     async def resolve_ticker(self, company_name: str) -> Optional[str]:
         """Resolves a company name or query into an exchange ticker symbol."""
+        upper = company_name.strip().upper()
+        if upper in self.TICKER_ALIASES:
+            return self.TICKER_ALIASES[upper]
+
         cleaned = company_name.strip().lower()
         if cleaned in self.COMMON_TICKERS:
             return self.COMMON_TICKERS[cleaned]
@@ -243,11 +294,12 @@ class YFinanceMarketClient(MarketDataClient):
     async def get_quote(self, ticker: str) -> Optional[StockQuote]:
         """
         Fetches latest quote information for a given ticker with TTL caching and a hard timeout.
-        Prioritizes fast_info (chart API) to avoid crumb 401/429 errors on cloud hosts.
+        Uses yfinance's native curl_cffi session and prioritizes fast_info.
         """
         settings = get_settings()
         cache = get_ttl_cache("stock_quotes", max_entries=256, redis_url=settings.REDIS_URL)
-        cache_key = ticker.upper().strip()
+        ticker = self._normalize_ticker(ticker)
+        cache_key = ticker
 
         if settings.QUOTE_CACHE_TTL_SECONDS > 0:
             cached = await cache.get(cache_key)
@@ -256,93 +308,98 @@ class YFinanceMarketClient(MarketDataClient):
 
         def _fetch_quote() -> Optional[StockQuote]:
             try:
-                session = self._get_session()
-                t = yf.Ticker(ticker, session=session)
-                price = 0.0
-                prev = 0.0
-                day_high = None
-                day_low = None
-                year_high = None
-                year_low = None
-                market_cap = None
-                volume = None
+                t = yf.Ticker(ticker)
+                price: Optional[float] = None
+                prev: Optional[float] = None
+                day_high: Optional[float] = None
+                day_low: Optional[float] = None
+                year_high: Optional[float] = None
+                year_low: Optional[float] = None
+                market_cap: Optional[int] = None
+                volume: Optional[int] = None
                 currency = "INR" if (ticker.endswith(".NS") or ticker.endswith(".BO")) else "USD"
 
                 # 1. Primary: Use fast_info (ultra-fast, unthrottled, zero crumb requirement)
                 try:
                     fi = t.fast_info
-                    price = float(getattr(fi, "last_price", 0.0) or getattr(fi, "lastPrice", 0.0) or 0.0)
-                    prev = float(getattr(fi, "previous_close", 0.0) or getattr(fi, "previousClose", 0.0) or 0.0)
-                    day_high = getattr(fi, "day_high", None) or getattr(fi, "dayHigh", None)
-                    day_low = getattr(fi, "day_low", None) or getattr(fi, "dayLow", None)
-                    year_high = getattr(fi, "year_high", None) or getattr(fi, "yearHigh", None)
-                    year_low = getattr(fi, "year_low", None) or getattr(fi, "yearLow", None)
-                    market_cap = getattr(fi, "market_cap", None) or getattr(fi, "marketCap", None)
-                    volume = getattr(fi, "last_volume", None) or getattr(fi, "lastVolume", None)
+                    price = _safe_float(getattr(fi, "last_price", None) or getattr(fi, "lastPrice", None))
+                    prev = _safe_float(getattr(fi, "previous_close", None) or getattr(fi, "previousClose", None))
+                    day_high = _safe_float(getattr(fi, "day_high", None) or getattr(fi, "dayHigh", None))
+                    day_low = _safe_float(getattr(fi, "day_low", None) or getattr(fi, "dayLow", None))
+                    year_high = _safe_float(getattr(fi, "year_high", None) or getattr(fi, "yearHigh", None))
+                    year_low = _safe_float(getattr(fi, "year_low", None) or getattr(fi, "yearLow", None))
+                    market_cap = _safe_int(getattr(fi, "market_cap", None) or getattr(fi, "marketCap", None))
+                    volume = _safe_int(getattr(fi, "last_volume", None) or getattr(fi, "lastVolume", None))
                     curr = getattr(fi, "currency", None)
                     if curr:
                         currency = str(curr)
                 except Exception as e:
                     logger.debug(f"fast_info failed for {ticker}: {e}")
 
-                # 2. Secondary fallback: 2-day history (chart API, zero crumb requirement)
-                if price <= 0.0:
+                # 2. Secondary fallback: 5-day history (handles weekend/holiday gaps cleanly)
+                if price is None or price <= 0.0:
                     try:
-                        hist = t.history(period="2d")
-                        if not hist.empty and len(hist["Close"]) > 0:
-                            price = float(hist["Close"].iloc[-1])
-                            prev = float(hist["Close"].iloc[-2]) if len(hist["Close"]) > 1 else float(hist["Open"].iloc[-1])
-                            if day_high is None and "High" in hist.columns:
-                                day_high = float(hist["High"].iloc[-1])
-                            if day_low is None and "Low" in hist.columns:
-                                day_low = float(hist["Low"].iloc[-1])
-                            if volume is None and "Volume" in hist.columns:
-                                volume = int(hist["Volume"].iloc[-1])
+                        hist = t.history(period="5d")
+                        if hist is not None and not hist.empty and "Close" in hist.columns:
+                            closes = hist["Close"].dropna()
+                            if len(closes) > 0:
+                                price = _safe_float(closes.iloc[-1])
+                                if len(closes) > 1:
+                                    prev = _safe_float(closes.iloc[-2])
+                                elif "Open" in hist.columns and not hist["Open"].dropna().empty:
+                                    prev = _safe_float(hist["Open"].dropna().iloc[-1])
+                                else:
+                                    prev = price
+                                if day_high is None and "High" in hist.columns and not hist["High"].dropna().empty:
+                                    day_high = _safe_float(hist["High"].dropna().iloc[-1])
+                                if day_low is None and "Low" in hist.columns and not hist["Low"].dropna().empty:
+                                    day_low = _safe_float(hist["Low"].dropna().iloc[-1])
+                                if volume is None and "Volume" in hist.columns and not hist["Volume"].dropna().empty:
+                                    volume = _safe_int(hist["Volume"].dropna().iloc[-1])
                     except Exception as e:
                         logger.debug(f"history fallback failed for {ticker}: {e}")
 
                 # 3. Tertiary fallback: ticker.info (only if price is still missing)
                 company_name = self._get_company_name(ticker)
-                pe_ratio = None
-                if price <= 0.0:
+                pe_ratio: Optional[float] = None
+                if price is None or price <= 0.0:
                     try:
                         info = t.info or {}
-                        price = float(
+                        price = _safe_float(
                             info.get("currentPrice")
                             or info.get("regularMarketPrice")
                             or info.get("previousClose")
-                            or 0.0
                         )
-                        prev = float(info.get("regularMarketPreviousClose") or price)
+                        prev = _safe_float(info.get("regularMarketPreviousClose")) or price
                         company_name = self._get_company_name(ticker, info.get("shortName") or info.get("longName"))
-                        pe_ratio = info.get("trailingPE")
+                        pe_ratio = _safe_float(info.get("trailingPE"))
                         if info.get("currency"):
-                            currency = info.get("currency")
+                            currency = str(info.get("currency"))
                     except Exception as e:
                         logger.debug(f"t.info fallback failed for {ticker}: {e}")
 
-                if price <= 0.0:
+                if price is None or price <= 0.0:
                     logger.warning(f"No valid price found for ticker {ticker}")
                     return None
 
-                prev = prev if prev > 0.0 else price
-                change = price - prev
-                change_pct = (change / prev * 100) if prev > 0.0 else 0.0
+                eff_prev = prev if (prev is not None and prev > 0.0) else price
+                change = price - eff_prev
+                change_pct = (change / eff_prev * 100.0) if eff_prev > 0.0 else 0.0
 
                 return StockQuote(
                     ticker=ticker,
                     company_name=company_name,
-                    current_price=round(float(price), 2),
+                    current_price=round(price, 2),
                     currency=currency,
-                    change=round(float(change), 2),
-                    change_percent=round(float(change_pct), 2),
-                    market_cap=int(market_cap) if market_cap is not None else None,
-                    pe_ratio=round(float(pe_ratio), 2) if pe_ratio is not None else None,
-                    day_high=round(float(day_high), 2) if day_high is not None else None,
-                    day_low=round(float(day_low), 2) if day_low is not None else None,
-                    year_high=round(float(year_high), 2) if year_high is not None else None,
-                    year_low=round(float(year_low), 2) if year_low is not None else None,
-                    volume=int(volume) if volume is not None else None,
+                    change=round(change, 2),
+                    change_percent=round(change_pct, 2),
+                    market_cap=market_cap,
+                    pe_ratio=round(pe_ratio, 2) if pe_ratio is not None else None,
+                    day_high=round(day_high, 2) if day_high is not None else None,
+                    day_low=round(day_low, 2) if day_low is not None else None,
+                    year_high=round(year_high, 2) if year_high is not None else None,
+                    year_low=round(year_low, 2) if year_low is not None else None,
+                    volume=volume,
                 )
             except Exception as e:
                 logger.error(f"Error fetching quote for {ticker}: {e}")
@@ -361,7 +418,7 @@ class YFinanceMarketClient(MarketDataClient):
             return None
 
     async def get_quotes_batch(self, tickers: List[str]) -> List[StockQuote]:
-        """Fetches quotes for multiple tickers concurrently with bounded concurrency to prevent throttling."""
+        """Fetches quotes for multiple tickers concurrently with bounded concurrency."""
         semaphore = asyncio.Semaphore(5)
 
         async def _fetch_with_sem(t: str) -> Optional[StockQuote]:
@@ -373,111 +430,182 @@ class YFinanceMarketClient(MarketDataClient):
         return [r for r in results if isinstance(r, StockQuote) and r.current_price > 0]
 
     async def get_market_indices(self, country: str = "IN") -> List[MarketIndex]:
-        """Fetches performance of key market indices using fast_info and baseline fallbacks."""
+        """Fetches live performance of key market indices, omitting failed/zero-price indices."""
         indices = self.INDICES_MAP.get(country.upper(), self.INDICES_MAP["IN"])
 
         def _fetch_indices() -> List[MarketIndex]:
-            result = []
-            session = self._get_session()
+            result: List[MarketIndex] = []
             for symbol, name in indices:
-                price = 0.0
-                prev = 0.0
+                price: Optional[float] = None
+                prev: Optional[float] = None
                 try:
-                    t = yf.Ticker(symbol, session=session)
-                    # Try fast_info first (fastest, unthrottled, zero crumb requirement)
+                    t = yf.Ticker(symbol)
                     try:
                         fi = t.fast_info
-                        price = float(getattr(fi, "last_price", 0.0) or getattr(fi, "lastPrice", 0.0) or 0.0)
-                        prev = float(getattr(fi, "previous_close", 0.0) or getattr(fi, "previousClose", 0.0) or 0.0)
+                        price = _safe_float(getattr(fi, "last_price", None) or getattr(fi, "lastPrice", None))
+                        prev = _safe_float(getattr(fi, "previous_close", None) or getattr(fi, "previousClose", None))
                     except Exception:
                         pass
 
-                    # Fall back to 2d chart history if price is missing
-                    if price <= 0.0:
+                    if price is None or price <= 0.0:
                         try:
-                            hist = t.history(period="2d")
-                            if not hist.empty and len(hist["Close"]) > 0:
-                                price = float(hist["Close"].iloc[-1])
-                                prev = float(hist["Close"].iloc[-2]) if len(hist["Close"]) > 1 else price
+                            hist = t.history(period="5d")
+                            if hist is not None and not hist.empty and "Close" in hist.columns:
+                                closes = hist["Close"].dropna()
+                                if len(closes) > 0:
+                                    price = _safe_float(closes.iloc[-1])
+                                    prev = _safe_float(closes.iloc[-2]) if len(closes) > 1 else price
                         except Exception:
                             pass
                 except Exception as e:
                     logger.warning(f"Error fetching ticker for index {symbol}: {e}")
 
-                # If still zero, use baseline quote
-                if price <= 0.0 and symbol in self.INDEX_BASELINES:
-                    base_price, base_prev = self.INDEX_BASELINES[symbol]
-                    price = base_price
-                    prev = base_prev
+                if price is None or price <= 0.0:
+                    logger.warning(f"Omitting market index {symbol} ({name}): no valid positive price from Yahoo Finance.")
+                    continue
 
-                prev = prev if prev > 0 else price
-                change = price - prev
-                change_pct = (change / prev * 100) if prev > 0 else 0.0
+                eff_prev = prev if (prev is not None and prev > 0.0) else price
+                change = price - eff_prev
+                change_pct = (change / eff_prev * 100.0) if eff_prev > 0.0 else 0.0
 
                 result.append(
                     MarketIndex(
                         symbol=symbol,
                         name=name,
-                        price=round(float(price), 2),
-                        change=round(float(change), 2),
-                        change_percent=round(float(change_pct), 2),
+                        price=round(price, 2),
+                        change=round(change, 2),
+                        change_percent=round(change_pct, 2),
                     )
                 )
             return result
 
         return await asyncio.to_thread(_fetch_indices)
 
-    async def get_top_movers(self, country: str = "IN") -> Dict[str, List[StockMover]]:
-        """Returns top standout gainers and losers from benchmark lists with fallback guarantees."""
+    @staticmethod
+    def _extract_close_series(df: pd.DataFrame, ticker: str, num_tickers: int) -> Optional[pd.Series]:
+        """Safely extracts a ticker's Close price series across MultiIndex or single-ticker DataFrames."""
+        if df is None or df.empty:
+            return None
+
+        if isinstance(df.columns, pd.MultiIndex):
+            if (ticker, "Close") in df.columns:
+                return df[(ticker, "Close")]
+            if ("Close", ticker) in df.columns:
+                return df[("Close", ticker)]
+            if ticker in df.columns.get_level_values(0):
+                sub = df[ticker]
+                if isinstance(sub, pd.DataFrame) and "Close" in sub.columns:
+                    return sub["Close"]
+            return None
+
+        if num_tickers == 1 and "Close" in df.columns:
+            return df["Close"]
+        return None
+
+    async def fetch_top_movers_with_status(
+        self, country: str = "IN"
+    ) -> Tuple[Dict[str, List[StockMover]], bool]:
+        """
+        Fetches standout gainers and losers via a single batched yf.download() call.
+        Returns ({"gainers": [...], "losers": [...]}, movers_ok) where movers_ok=False
+        indicates the batch download failed or yielded zero valid 2-bar quotes, whereas
+        movers_ok=True with empty gainers or losers represents a valid unidirectional/flat day.
+        """
+        settings = get_settings()
         country_code = country.upper()
         benchmark_tickers = self.BENCHMARK_TICKERS.get(country_code, self.BENCHMARK_TICKERS["IN"])
+        timeout = max(12.0, float(settings.QUOTE_TIMEOUT_SECONDS) * 4.0)
 
-        quotes = await self.get_quotes_batch(benchmark_tickers)
-        sorted_quotes = sorted(quotes, key=lambda q: q.change_percent, reverse=True)
-
-        gainers = [
-            StockMover(
-                ticker=q.ticker,
-                name=q.company_name,
-                price=q.current_price,
-                change_percent=q.change_percent,
-                summary=f"Up {q.change_percent}% today",
+        def _download_batch() -> Optional[pd.DataFrame]:
+            return yf.download(
+                tickers=benchmark_tickers,
+                period="5d",
+                group_by="ticker",
+                threads=True,
+                progress=False,
             )
-            for q in sorted_quotes if q.change_percent >= 0
-        ][:4]
 
-        losers = [
-            StockMover(
-                ticker=q.ticker,
-                name=q.company_name,
-                price=q.current_price,
-                change_percent=q.change_percent,
-                summary=f"Down {abs(q.change_percent)}% today",
-            )
-            for q in reversed(sorted_quotes) if q.change_percent < 0
-        ][:4]
+        try:
+            df = await asyncio.wait_for(asyncio.to_thread(_download_batch), timeout=timeout)
+        except asyncio.TimeoutError:
+            logger.warning(f"Batched top movers download timed out after {timeout:.1f}s for {country_code}.")
+            return ({"gainers": [], "losers": []}, False)
+        except Exception as e:
+            logger.warning(f"Batched top movers download failed for {country_code}: {e}")
+            return ({"gainers": [], "losers": []}, False)
 
-        baselines = self.MOVER_BASELINES.get(country_code, self.MOVER_BASELINES["IN"])
-        if not gainers:
-            gainers = baselines["gainers"]
-        if not losers:
-            losers = baselines["losers"]
+        if df is None or df.empty:
+            logger.warning(f"Batched top movers download returned empty DataFrame for {country_code}.")
+            return ({"gainers": [], "losers": []}, False)
 
-        return {"gainers": gainers, "losers": losers}
+        gainers_candidates: List[StockMover] = []
+        losers_candidates: List[StockMover] = []
+        valid_count = 0
+        num_tickers = len(benchmark_tickers)
+
+        for ticker in benchmark_tickers:
+            series = self._extract_close_series(df, ticker, num_tickers)
+            if series is None:
+                continue
+            closes = series.dropna()
+            if len(closes) < 2:
+                continue
+
+            latest_close = _safe_float(closes.iloc[-1])
+            prev_close = _safe_float(closes.iloc[-2])
+            if latest_close is None or prev_close is None or latest_close <= 0.0 or prev_close <= 0.0:
+                continue
+
+            valid_count += 1
+            change_pct = round(((latest_close - prev_close) / prev_close) * 100.0, 2)
+            name = self._get_company_name(ticker)
+            price = round(latest_close, 2)
+
+            if change_pct > 0:
+                gainers_candidates.append(
+                    StockMover(
+                        ticker=ticker,
+                        name=name,
+                        price=price,
+                        change_percent=change_pct,
+                        summary=f"Up {change_pct}% today",
+                    )
+                )
+            elif change_pct < 0:
+                losers_candidates.append(
+                    StockMover(
+                        ticker=ticker,
+                        name=name,
+                        price=price,
+                        change_percent=change_pct,
+                        summary=f"Down {abs(change_pct)}% today",
+                    )
+                )
+
+        if valid_count == 0:
+            logger.warning(f"Batched top movers yielded 0 valid 2-bar ticker closes for {country_code}.")
+            return ({"gainers": [], "losers": []}, False)
+
+        gainers = sorted(gainers_candidates, key=lambda m: m.change_percent, reverse=True)[:4]
+        losers = sorted(losers_candidates, key=lambda m: m.change_percent)[:4]
+        return ({"gainers": gainers, "losers": losers}, True)
+
+    async def get_top_movers(self, country: str = "IN") -> Dict[str, List[StockMover]]:
+        """Returns standout gainers and losers from expanded benchmark lists."""
+        movers, _ = await self.fetch_top_movers_with_status(country)
+        return movers
 
     async def get_fundamentals(self, ticker: str) -> Optional[StockFundamentals]:
         """Fetches detailed financial statements and valuation ratios."""
         def _fetch():
             try:
-                session = self._get_session()
-                t = yf.Ticker(ticker, session=session)
+                t = yf.Ticker(ticker)
                 info = {}
                 try:
                     info = t.info or {}
                 except Exception as e:
                     logger.warning(f"Could not fetch full info for {ticker}: {e}")
 
-                # If info is empty (e.g. 401 on Render), pull what we can from fast_info
                 company_name = self._get_company_name(ticker, info.get("shortName") or info.get("longName"))
                 market_cap = info.get("marketCap")
                 if market_cap is None:
@@ -491,21 +619,21 @@ class YFinanceMarketClient(MarketDataClient):
                     company_name=company_name,
                     sector=info.get("sector"),
                     industry=info.get("industry"),
-                    market_cap=int(market_cap) if market_cap else None,
-                    pe_ratio=info.get("trailingPE"),
-                    pb_ratio=info.get("priceToBook"),
-                    dividend_yield=info.get("dividendYield"),
-                    eps=info.get("trailingEps"),
-                    roe=info.get("returnOnEquity"),
-                    debt_to_equity=info.get("debtToEquity"),
-                    revenue=info.get("totalRevenue"),
-                    net_income=info.get("netIncomeToCommon"),
-                    free_cash_flow=info.get("freeCashflow"),
+                    market_cap=_safe_int(market_cap),
+                    pe_ratio=_safe_float(info.get("trailingPE")),
+                    pb_ratio=_safe_float(info.get("priceToBook")),
+                    dividend_yield=_safe_float(info.get("dividendYield")),
+                    eps=_safe_float(info.get("trailingEps")),
+                    roe=_safe_float(info.get("returnOnEquity")),
+                    debt_to_equity=_safe_float(info.get("debtToEquity")),
+                    revenue=_safe_int(info.get("totalRevenue")),
+                    net_income=_safe_int(info.get("netIncomeToCommon")),
+                    free_cash_flow=_safe_int(info.get("freeCashflow")),
                     financials={
-                        "gross_margins": info.get("grossMargins"),
-                        "operating_margins": info.get("operatingMargins"),
-                        "profit_margins": info.get("profitMargins"),
-                        "target_mean_price": info.get("targetMeanPrice"),
+                        "gross_margins": _safe_float(info.get("grossMargins")),
+                        "operating_margins": _safe_float(info.get("operatingMargins")),
+                        "profit_margins": _safe_float(info.get("profitMargins")),
+                        "target_mean_price": _safe_float(info.get("targetMeanPrice")),
                         "recommendation_key": info.get("recommendationKey"),
                     },
                 )
@@ -514,3 +642,373 @@ class YFinanceMarketClient(MarketDataClient):
                 return None
 
         return await asyncio.to_thread(_fetch)
+
+    @staticmethod
+    def _normalize_datetime_index(idx: pd.Index) -> pd.Index:
+        """Converts timezone-aware DatetimeIndex to UTC-naive so date comparisons never raise TypeError."""
+        if isinstance(idx, pd.DatetimeIndex) and idx.tz is not None:
+            return idx.tz_convert("UTC").tz_localize(None)
+        return idx
+
+    @staticmethod
+    def _extract_income_rows(stmt: Any, max_cols: int = 4) -> List[FinancialPeriodRow]:
+        """Extracts compact Revenue / Operating Income / Net Income rows from a yfinance income statement."""
+        if stmt is None or not isinstance(stmt, pd.DataFrame) or stmt.empty:
+            return []
+
+        cols = list(stmt.columns)
+        try:
+            cols = sorted(cols, reverse=True)
+        except Exception:
+            pass
+        cols = cols[:max_cols]
+
+        def _first_present(col: Any, row_names: Tuple[str, ...]) -> Optional[float]:
+            for name in row_names:
+                if name in stmt.index:
+                    val = _safe_float(stmt.loc[name, col])
+                    if val is not None:
+                        return val
+            return None
+
+        rows: List[FinancialPeriodRow] = []
+        for col in cols:
+            revenue = _first_present(col, ("Total Revenue", "Operating Revenue"))
+            operating_income = _first_present(
+                col, ("Operating Income", "Total Operating Income As Reported", "EBIT")
+            )
+            net_income = _first_present(
+                col,
+                (
+                    "Net Income",
+                    "Net Income Common Stockholders",
+                    "Net Income From Continuing Operation Net Minority Interest",
+                ),
+            )
+            if revenue is None and operating_income is None and net_income is None:
+                continue
+
+            if hasattr(col, "strftime"):
+                period = col.strftime("%Y-%m-%d")
+            else:
+                period = str(col)[:10]
+
+            rows.append(
+                FinancialPeriodRow(
+                    period=period,
+                    revenue=revenue,
+                    operating_income=operating_income,
+                    net_income=net_income,
+                )
+            )
+        return rows
+
+    async def get_financial_summary(self, ticker: str) -> Optional[StockFinancialSummary]:
+        """
+        Fetches cached structured financial summary in two resilient phases:
+        - Phase 1: fast_info + 2Y price history (multi-horizon returns & 2Y drawdown)
+        - Phase 2: info fundamentals + annual (3-4 FY) & quarterly (up to 4Q) income statements
+        Preserves partial Phase 1 data if Phase 2 fails or exceeds timeout budget.
+        """
+        if not ticker or not ticker.strip():
+            return None
+
+        settings = get_settings()
+        clean_ticker = self._normalize_ticker(ticker)
+        cache_key = clean_ticker
+        cache = get_ttl_cache("financial_summaries", max_entries=128, redis_url=settings.REDIS_URL)
+
+        if settings.FINANCIAL_SUMMARY_CACHE_TTL_SECONDS > 0:
+            cached = await cache.get(cache_key)
+            if cached is not None:
+                return StockFinancialSummary(**cached)
+
+        start_ts = time.monotonic()
+        total_budget = float(settings.FINANCIAL_SUMMARY_TIMEOUT_SECONDS)
+        phase1_timeout = min(4.0, total_budget)
+
+        # Shared state populated across Phase 1 and Phase 2
+        currency = "INR" if (clean_ticker.upper().endswith(".NS") or clean_ticker.upper().endswith(".BO")) else "USD"
+        company_name = self._get_company_name(clean_ticker)
+        current_price: Optional[float] = None
+        prev_close: Optional[float] = None
+        change: Optional[float] = None
+        change_percent: Optional[float] = None
+        day_low: Optional[float] = None
+        day_high: Optional[float] = None
+        year_low: Optional[float] = None
+        year_high: Optional[float] = None
+        fast_market_cap: Optional[int] = None
+        returns_pct: Dict[str, Optional[float]] = {}
+        high_2y: Optional[float] = None
+        high_2y_date: Optional[str] = None
+        fundamentals: Dict[str, Any] = {}
+        annual_financials: List[FinancialPeriodRow] = []
+        quarterly_financials: List[FinancialPeriodRow] = []
+
+        ticker_obj = yf.Ticker(clean_ticker)
+
+        def _fetch_phase1() -> Dict[str, Any]:
+            p1: Dict[str, Any] = {
+                "currency": currency,
+                "current_price": None,
+                "prev_close": None,
+                "day_low": None,
+                "day_high": None,
+                "year_low": None,
+                "year_high": None,
+                "market_cap": None,
+                "returns_pct": {},
+                "high_2y": None,
+                "high_2y_date": None,
+            }
+            try:
+                fi = ticker_obj.fast_info
+                p1["current_price"] = _safe_float(getattr(fi, "last_price", None) or getattr(fi, "lastPrice", None))
+                p1["prev_close"] = _safe_float(getattr(fi, "previous_close", None) or getattr(fi, "previousClose", None))
+                p1["day_high"] = _safe_float(getattr(fi, "day_high", None) or getattr(fi, "dayHigh", None))
+                p1["day_low"] = _safe_float(getattr(fi, "day_low", None) or getattr(fi, "dayLow", None))
+                p1["year_high"] = _safe_float(getattr(fi, "year_high", None) or getattr(fi, "yearHigh", None))
+                p1["year_low"] = _safe_float(getattr(fi, "year_low", None) or getattr(fi, "yearLow", None))
+                p1["market_cap"] = _safe_int(getattr(fi, "market_cap", None) or getattr(fi, "marketCap", None))
+                curr = getattr(fi, "currency", None)
+                if curr:
+                    p1["currency"] = str(curr)
+            except Exception as e:
+                logger.debug(f"Financial summary fast_info failed for {clean_ticker}: {e}")
+
+            try:
+                hist = ticker_obj.history(period="2y")
+                if hist is not None and not hist.empty and "Close" in hist.columns:
+                    hist = hist.copy()
+                    hist.index = self._normalize_datetime_index(hist.index)
+                    hist = hist.sort_index()
+
+                    closes = hist["Close"].dropna()
+                    closes.index = self._normalize_datetime_index(closes.index)
+                    closes = closes[closes > 0]
+
+                    if len(closes) > 0:
+                        latest_close = _safe_float(closes.iloc[-1])
+                        if p1["current_price"] is None or p1["current_price"] <= 0.0:
+                            p1["current_price"] = latest_close
+                        if p1["prev_close"] is None or p1["prev_close"] <= 0.0:
+                            p1["prev_close"] = _safe_float(closes.iloc[-2]) if len(closes) > 1 else latest_close
+
+                        if latest_close is not None and latest_close > 0.0:
+                            latest_dt = closes.index[-1]
+                            earliest_dt = closes.index[0]
+
+                            ret_map: Dict[str, Optional[float]] = {}
+                            for label, days in (("1M", 30), ("3M", 90), ("6M", 180)):
+                                target_dt = latest_dt - timedelta(days=days)
+                                if earliest_dt <= target_dt + timedelta(days=7):
+                                    prior = closes[closes.index <= target_dt]
+                                    base = _safe_float(prior.iloc[-1]) if not prior.empty else _safe_float(closes.iloc[0])
+                                    ret_map[label] = (
+                                        round(((latest_close - base) / base) * 100.0, 2)
+                                        if base and base > 0.0
+                                        else None
+                                    )
+                                else:
+                                    ret_map[label] = None
+
+                            # YTD return
+                            prior_year = closes[closes.index.year < latest_dt.year]
+                            if not prior_year.empty:
+                                base_ytd = _safe_float(prior_year.iloc[-1])
+                                ret_map["YTD"] = (
+                                    round(((latest_close - base_ytd) / base_ytd) * 100.0, 2)
+                                    if base_ytd and base_ytd > 0.0
+                                    else None
+                                )
+                            elif earliest_dt.year == latest_dt.year and earliest_dt.month == 1 and earliest_dt.day <= 7:
+                                base_ytd = _safe_float(closes.iloc[0])
+                                ret_map["YTD"] = (
+                                    round(((latest_close - base_ytd) / base_ytd) * 100.0, 2)
+                                    if base_ytd and base_ytd > 0.0
+                                    else None
+                                )
+                            else:
+                                ret_map["YTD"] = None
+
+                            # 1Y and 2Y returns
+                            for label, days in (("1Y", 365), ("2Y", 730)):
+                                target_dt = latest_dt - timedelta(days=days)
+                                if earliest_dt <= target_dt + timedelta(days=7):
+                                    prior = closes[closes.index <= target_dt]
+                                    base = _safe_float(prior.iloc[-1]) if not prior.empty else _safe_float(closes.iloc[0])
+                                    ret_map[label] = (
+                                        round(((latest_close - base) / base) * 100.0, 2)
+                                        if base and base > 0.0
+                                        else None
+                                    )
+                                else:
+                                    ret_map[label] = None
+
+                            # 2Y high and drawdown from 2Y high
+                            high_series = hist["High"].dropna() if "High" in hist.columns else pd.Series(dtype=float)
+                            if not high_series.empty:
+                                high_series.index = self._normalize_datetime_index(high_series.index)
+                                high_series = high_series[high_series > 0]
+
+                            if not high_series.empty:
+                                max_high = _safe_float(high_series.max())
+                                max_idx = high_series.idxmax()
+                            else:
+                                max_high = _safe_float(closes.max())
+                                max_idx = closes.idxmax()
+
+                            if max_high is not None and max_high > 0.0:
+                                p1["high_2y"] = round(max_high, 2)
+                                p1["high_2y_date"] = (
+                                    max_idx.strftime("%Y-%m-%d") if hasattr(max_idx, "strftime") else str(max_idx)[:10]
+                                )
+                                ret_map["drawdown_from_2y_high"] = round(
+                                    ((latest_close - max_high) / max_high) * 100.0, 2
+                                )
+                            else:
+                                ret_map["drawdown_from_2y_high"] = None
+
+                            p1["returns_pct"] = ret_map
+            except Exception as e:
+                logger.debug(f"Financial summary 2y history failed for {clean_ticker}: {e}")
+
+            return p1
+
+        try:
+            p1 = await asyncio.wait_for(asyncio.to_thread(_fetch_phase1), timeout=phase1_timeout)
+            currency = p1["currency"]
+            current_price = p1["current_price"]
+            prev_close = p1["prev_close"]
+            day_low = p1["day_low"]
+            day_high = p1["day_high"]
+            year_low = p1["year_low"]
+            year_high = p1["year_high"]
+            fast_market_cap = p1["market_cap"]
+            returns_pct = p1["returns_pct"]
+            high_2y = p1["high_2y"]
+            high_2y_date = p1["high_2y_date"]
+        except asyncio.TimeoutError:
+            logger.warning(f"Financial summary Phase 1 timed out after {phase1_timeout:.1f}s for {clean_ticker}")
+        except Exception as e:
+            logger.warning(f"Financial summary Phase 1 failed for {clean_ticker}: {e}")
+
+        elapsed = time.monotonic() - start_ts
+        phase2_timeout = max(2.0, total_budget - elapsed)
+
+        def _fetch_phase2() -> Dict[str, Any]:
+            p2: Dict[str, Any] = {
+                "info": {},
+                "annual_financials": [],
+                "quarterly_financials": [],
+            }
+            try:
+                p2["info"] = ticker_obj.info or {}
+            except Exception as e:
+                logger.debug(f"Financial summary info failed for {clean_ticker}: {e}")
+
+            try:
+                p2["annual_financials"] = self._extract_income_rows(ticker_obj.income_stmt, max_cols=4)
+            except Exception as e:
+                logger.debug(f"Financial summary annual income_stmt failed for {clean_ticker}: {e}")
+
+            try:
+                p2["quarterly_financials"] = self._extract_income_rows(
+                    ticker_obj.quarterly_income_stmt, max_cols=4
+                )
+            except Exception as e:
+                logger.debug(f"Financial summary quarterly_income_stmt failed for {clean_ticker}: {e}")
+
+            return p2
+
+        try:
+            p2 = await asyncio.wait_for(asyncio.to_thread(_fetch_phase2), timeout=phase2_timeout)
+            info = p2.get("info") or {}
+            if info:
+                company_name = self._get_company_name(
+                    clean_ticker, info.get("shortName") or info.get("longName")
+                )
+                if info.get("currency"):
+                    currency = str(info.get("currency"))
+                if current_price is None or current_price <= 0.0:
+                    current_price = _safe_float(
+                        info.get("currentPrice")
+                        or info.get("regularMarketPrice")
+                        or info.get("previousClose")
+                    )
+                    if prev_close is None or prev_close <= 0.0:
+                        prev_close = _safe_float(info.get("regularMarketPreviousClose")) or current_price
+
+                raw_fundamentals = {
+                    "sector": info.get("sector"),
+                    "industry": info.get("industry"),
+                    "market_cap": _safe_int(info.get("marketCap")) or fast_market_cap,
+                    "pe_ratio": _safe_float(info.get("trailingPE")),
+                    "forward_pe": _safe_float(info.get("forwardPE")),
+                    "pb_ratio": _safe_float(info.get("priceToBook")),
+                    "eps": _safe_float(info.get("trailingEps")),
+                    "roe": _safe_float(info.get("returnOnEquity")),
+                    "debt_to_equity": _safe_float(info.get("debtToEquity")),
+                    "gross_margins": _safe_float(info.get("grossMargins")),
+                    "operating_margins": _safe_float(info.get("operatingMargins")),
+                    "profit_margins": _safe_float(info.get("profitMargins")),
+                    "free_cash_flow": _safe_int(info.get("freeCashflow")),
+                    "target_mean_price": _safe_float(info.get("targetMeanPrice")),
+                    "recommendation_key": info.get("recommendationKey"),
+                }
+                fundamentals = {k: v for k, v in raw_fundamentals.items() if v is not None}
+
+            annual_financials = p2.get("annual_financials") or []
+            quarterly_financials = p2.get("quarterly_financials") or []
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"Financial summary Phase 2 timed out after {phase2_timeout:.1f}s for {clean_ticker}; "
+                f"preserving partial Phase 1 data."
+            )
+        except Exception as e:
+            logger.warning(f"Financial summary Phase 2 failed for {clean_ticker} ({e}); preserving partial Phase 1 data.")
+
+        if not fundamentals and fast_market_cap is not None:
+            fundamentals = {"market_cap": fast_market_cap}
+
+        if current_price is not None and current_price > 0.0:
+            current_price = round(current_price, 2)
+            eff_prev = prev_close if (prev_close is not None and prev_close > 0.0) else current_price
+            change = round(current_price - eff_prev, 2)
+            change_percent = round(((current_price - eff_prev) / eff_prev) * 100.0, 2) if eff_prev > 0.0 else 0.0
+        else:
+            current_price = None
+
+        has_price = current_price is not None and current_price > 0.0
+        has_history = any(v is not None for v in returns_pct.values())
+        has_statements = bool(annual_financials or quarterly_financials)
+        has_fundamentals = bool(fundamentals)
+
+        if not (has_price or has_history or has_statements or has_fundamentals):
+            logger.warning(f"Financial summary yielded no usable data for {clean_ticker}")
+            return None
+
+        summary = StockFinancialSummary(
+            ticker=clean_ticker,
+            company_name=company_name,
+            currency=currency,
+            current_price=current_price,
+            change=change,
+            change_percent=change_percent,
+            day_low=round(day_low, 2) if day_low is not None else None,
+            day_high=round(day_high, 2) if day_high is not None else None,
+            year_low=round(year_low, 2) if year_low is not None else None,
+            year_high=round(year_high, 2) if year_high is not None else None,
+            returns_pct=returns_pct,
+            high_2y=high_2y,
+            high_2y_date=high_2y_date,
+            fundamentals=fundamentals,
+            annual_financials=annual_financials,
+            quarterly_financials=quarterly_financials,
+        )
+
+        if settings.FINANCIAL_SUMMARY_CACHE_TTL_SECONDS > 0:
+            await cache.set(cache_key, summary.model_dump(), settings.FINANCIAL_SUMMARY_CACHE_TTL_SECONDS)
+
+        return summary

@@ -10,6 +10,7 @@ from app.domain.schemas.market import (
     MarketIndex,
     StockMover,
     StockFundamentals,
+    StockFinancialSummary,
 )
 
 
@@ -45,3 +46,7 @@ class MarketDataClient(ABC):
     async def resolve_ticker(self, company_name: str) -> Optional[str]:
         """Resolves a company name or loose identifier into an exchange ticker symbol."""
         pass
+
+    async def get_financial_summary(self, ticker: str) -> Optional[StockFinancialSummary]:
+        """Retrieves structured quote, multi-horizon price returns, fundamentals, and income statement tables."""
+        return None

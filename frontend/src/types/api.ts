@@ -78,6 +78,23 @@ export interface MarketDashboardResponse {
   market_summary: string;
   prompt_suggestions?: PromptSuggestion[];
   is_cached?: boolean;
+  stale?: boolean;
+}
+
+export interface MarketDataQuoteItem {
+  ticker: string;
+  company_name?: string;
+  currency?: string;
+  current_price?: number | null;
+  change?: number | null;
+  change_percent?: number | null;
+  day_low?: number | null;
+  day_high?: number | null;
+  year_low?: number | null;
+  year_high?: number | null;
+  market_cap?: number | null;
+  pe_ratio?: number | null;
+  returns_pct?: Record<string, number>;
 }
 
 export interface ChatSessionSummary {
@@ -96,6 +113,7 @@ export interface ChatMessageItem {
   sources?: SourceCitation[];
   detected_ticker?: string | null;
   live_quote?: StockQuote | null;
+  market_data?: MarketDataQuoteItem[];
 }
 
 export interface RedditSentimentReport {

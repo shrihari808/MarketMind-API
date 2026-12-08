@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { SourceCitation } from '../../types/api';
 import { getDomain } from '../../lib/utils';
@@ -36,7 +36,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     <div className="relative text-slate-200 text-sm leading-relaxed font-sans max-w-none break-words">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        urlTransform={(url) => url}
+        urlTransform={(url) => (/^cite:\d+$/.test(url) ? url : defaultUrlTransform(url))}
         components={{
           h1: ({ children }) => (
             <h1 className="font-display text-lg sm:text-xl font-bold text-white mt-5 mb-3 pb-2 border-b border-white/[0.08] tracking-tight">
@@ -109,14 +109,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
               if (source) {
                 const domain = getDomain(source.url);
                 const faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
-                return (
-                  <a
-                    href={source.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={`Source [${idNum}]: ${source.title || domain}\n${source.url}`}
-                    className="inline-flex items-center justify-center align-middle mx-1 p-0.5 w-5 h-5 rounded-md bg-terminal-card hover:bg-terminal-panelHover border border-white/[0.1] hover:border-terminal-accent transition -translate-y-0.5 shadow-sm"
-                  >
+                const safeSourceUrl = defaultUrlTransform(source.url || '');
+                const badgeContent = (
+                  <>
                     <img
                       src={faviconUrl}
                       alt={domain}
@@ -132,9 +127,36 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                     <span className="hidden text-[9px] font-mono font-bold text-terminal-accentSoft">
                       {idNum}
                     </span>
+                  </>
+                );
+
+                if (!safeSourceUrl) {
+                  return (
+                    <span
+                      title={`Source [${idNum}]: ${source.title || domain}`}
+                      className="inline-flex items-center justify-center align-middle mx-1 p-0.5 w-5 h-5 rounded-md bg-terminal-card border border-white/[0.1] -translate-y-0.5 shadow-sm"
+                    >
+                      {badgeContent}
+                    </span>
+                  );
+                }
+
+                return (
+                  <a
+                    href={safeSourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={`Source [${idNum}]: ${source.title || domain}\n${safeSourceUrl}`}
+                    className="inline-flex items-center justify-center align-middle mx-1 p-0.5 w-5 h-5 rounded-md bg-terminal-card hover:bg-terminal-panelHover border border-white/[0.1] hover:border-terminal-accent transition -translate-y-0.5 shadow-sm"
+                  >
+                    {badgeContent}
                   </a>
                 );
               }
+            }
+
+            if (!href) {
+              return <span className="text-slate-300">{children}</span>;
             }
 
             return (

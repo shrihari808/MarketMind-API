@@ -112,12 +112,13 @@ export const api = {
   getDashboard: async (
     country: string = 'IN',
     forceRefresh: boolean = false,
-    clientId?: string
+    clientId?: string,
+    signal?: AbortSignal
   ): Promise<MarketDashboardResponse> => {
     const refreshParam = forceRefresh ? '&force_refresh=true' : '';
     const raw = await request<any>(
       `/api/v2/dashboard?country=${encodeURIComponent(country)}${refreshParam}`,
-      {},
+      { signal },
       clientId
     );
     const snapshot = raw?.data || raw || {};
@@ -159,7 +160,8 @@ export const api = {
       losers: mapMovers(snapshot?.top_losers || snapshot?.losers || []),
       market_summary: snapshot?.market_sentiment || snapshot?.market_summary || '',
       prompt_suggestions,
-      is_cached: !raw?.stale,
+      is_cached: Boolean(raw?.is_cached ?? false),
+      stale: Boolean(raw?.stale),
     };
   },
 

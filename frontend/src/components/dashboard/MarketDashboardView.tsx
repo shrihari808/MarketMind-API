@@ -90,7 +90,36 @@ export const MarketDashboardView: React.FC<MarketDashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0 flex-wrap justify-end">
+          {dashboardData && (
+            <span
+              className={`inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2.5 py-1 rounded-full border whitespace-nowrap ${
+                dashboardData.stale
+                  ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                  : dashboardData.is_cached
+                    ? 'bg-indigo-500/10 text-indigo-300 border-indigo-400/25'
+                    : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  dashboardData.stale
+                    ? 'bg-amber-400 animate-pulse'
+                    : dashboardData.is_cached
+                      ? 'bg-indigo-400'
+                      : 'bg-emerald-400'
+                }`}
+              />
+              {dashboardData.stale
+                ? isLoading
+                  ? 'Cached · Refreshing'
+                  : 'Stale Cache'
+                : dashboardData.is_cached
+                  ? 'Cached'
+                  : 'Live'}
+            </span>
+          )}
+
           {dashboardData?.last_updated && (
             <div className="inline-flex items-center gap-1.5 text-xs text-slate-400 font-mono tabular-nums whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-terminal-card border border-white/[0.06]">
               <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />

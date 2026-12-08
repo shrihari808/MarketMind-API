@@ -77,3 +77,31 @@ class StockFundamentals(BaseModel):
     net_income: Optional[int] = None
     free_cash_flow: Optional[int] = None
     financials: Dict[str, Any] = Field(default_factory=dict)
+
+
+class FinancialPeriodRow(BaseModel):
+    """Compact financial statement row for a fiscal year or quarter."""
+    period: str
+    revenue: Optional[float] = None
+    operating_income: Optional[float] = None
+    net_income: Optional[float] = None
+
+
+class StockFinancialSummary(BaseModel):
+    """Structured live quote, multi-horizon price returns, fundamentals, and income statement tables."""
+    ticker: str
+    company_name: str
+    currency: str = "INR"
+    current_price: Optional[float] = None
+    change: Optional[float] = None
+    change_percent: Optional[float] = None
+    day_low: Optional[float] = None
+    day_high: Optional[float] = None
+    year_low: Optional[float] = None
+    year_high: Optional[float] = None
+    returns_pct: Dict[str, Optional[float]] = Field(default_factory=dict)
+    high_2y: Optional[float] = None
+    high_2y_date: Optional[str] = None
+    fundamentals: Dict[str, Any] = Field(default_factory=dict)
+    annual_financials: List[FinancialPeriodRow] = Field(default_factory=list)
+    quarterly_financials: List[FinancialPeriodRow] = Field(default_factory=list)

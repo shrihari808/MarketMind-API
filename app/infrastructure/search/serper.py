@@ -97,7 +97,13 @@ class SerperSearcher(SearchEngine):
             return []
 
         settings = get_settings()
-        effective_timelimit = timelimit if timelimit is not None else settings.SEARCH_TIMELIMIT
+        explicit_all = isinstance(timelimit, str) and timelimit.strip().lower() == "all"
+        if explicit_all:
+            effective_timelimit = None
+        elif timelimit is not None:
+            effective_timelimit = timelimit
+        else:
+            effective_timelimit = settings.SEARCH_TIMELIMIT
         tbs = _map_serper_tbs(effective_timelimit)
 
         url = f"{self.BASE_URL}/search"
@@ -159,8 +165,13 @@ class SerperSearcher(SearchEngine):
             return []
 
         settings = get_settings()
-        effective_timelimit = timelimit if timelimit is not None else settings.SEARCH_TIMELIMIT
-        tbs = _map_serper_tbs(effective_timelimit) or "qdr:w"
+        explicit_all = isinstance(timelimit, str) and timelimit.strip().lower() == "all"
+        if explicit_all:
+            effective_timelimit = None
+            tbs = None
+        else:
+            effective_timelimit = timelimit if timelimit is not None else settings.SEARCH_TIMELIMIT
+            tbs = _map_serper_tbs(effective_timelimit) or "qdr:w"
 
         url = f"{self.BASE_URL}/news"
         headers = {
@@ -171,8 +182,9 @@ class SerperSearcher(SearchEngine):
             "q": query,
             "num": max_results,
             "gl": country.lower(),
-            "tbs": tbs
         }
+        if tbs:
+            payload["tbs"] = tbs
 
         logger.info(f"Executing Serper news search: '{query}' (gl={country.lower()}, tbs={tbs})")
         try:

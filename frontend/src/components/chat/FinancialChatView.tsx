@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   Sparkles,
   User,
@@ -6,8 +6,16 @@ import {
   AlertTriangle,
   Copy,
   Check,
+  ArrowUpRight,
+  ArrowDownRight,
 } from 'lucide-react';
-import { ChatMessageItem, SourceCitation, PromptSuggestion } from '../../types/api';
+import {
+  ChatMessageItem,
+  MarketDataQuoteItem,
+  SourceCitation,
+  PromptSuggestion,
+} from '../../types/api';
+import { formatCurrency, formatPercent, formatCompactNumber } from '../../lib/utils';
 import { MarkdownRenderer } from '../common/MarkdownRenderer';
 import { SourcesPopover } from './SourcesPopover';
 
@@ -17,10 +25,171 @@ interface FinancialChatViewProps {
   streamingText: string;
   streamingStatus: string;
   streamingSources: SourceCitation[];
+  streamingMarketData?: MarketDataQuoteItem[];
   streamingError: string | null;
   onSuggestionClick: (prompt: string) => void;
   suggestions?: PromptSuggestion[];
 }
+
+const MarketDataStrip: React.FC<{ quotes?: MarketDataQuoteItem[] }> = React.memo(({ quotes }) => {
+  if (!quotes || quotes.length === 0) return null;
+
+  return (
+    <div
+      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-2.5"
+      aria-label="Live market data snapshot"
+    >
+      {quotes.map((q) => {
+        const isPositive = (q.change_percent ?? 0) >= 0;
+        const curr = q.currency || (q.ticker.endsWith('.NS') || q.ticker.endsWith('.BO') ? 'INR' : 'USD');
+        const ret1Y = q.returns_pct?.['1Y'];
+        const ret2Y = q.returns_pct?.['2Y'];
+
+        return (
+          <div
+            key={q.ticker}
+            className="rounded-xl bg-terminal-card border border-white/[0.08] px-3 py-2.5 flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="min-w-0">
+                <div className="font-mono text-xs font-bold text-slate-100 truncate">
+                  {q.ticker}
+                </div>
+                {q.company_name && (
+                  <div className="text-[11px] text-slate-400 truncate">
+                    {q.company_name}
+                  </div>
+                )}
+              </div>
+              <div className="text-right shrink-0">
+                <div className="font-mono text-xs font-semibold tabular-nums text-white">
+                  {formatCurrency(q.current_price, curr)}
+                </div>
+                {q.change_percent !== undefined && q.change_percent !== null && (
+                  <div
+                    className={`inline-flex items-center justify-end gap-0.5 text-[11px] font-mono font-semibold tabular-nums ${
+                      isPositive ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {isPositive ? (
+                      <ArrowUpRight className="w-3 h-3" />
+                    ) : (
+                      <ArrowDownRight className="w-3 h-3" />
+                    )}
+                    <span>{formatPercent(q.change_percent)}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/[0.06] text-[10px] font-mono tabular-nums">
+              {ret1Y !== undefined && ret1Y !== null && (
+                <span
+                  className={`px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06] ${
+                    ret1Y >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                  }`}
+                >
+                  1Y {formatPercent(ret1Y)}
+                </span>
+              )}
+              {ret2Y !== undefined && ret2Y !== null && (
+                <span
+                  className={`px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06] ${
+                    ret2Y >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                  }`}
+                >
+                  2Y {formatPercent(ret2Y)}
+                </span>
+              )}
+              {q.pe_ratio !== undefined && q.pe_ratio !== null && (
+                <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06] text-slate-300">
+                  P/E {q.pe_ratio.toFixed(1)}
+                </span>
+              )}
+              {q.market_cap !== undefined && q.market_cap !== null && (
+                <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06] text-slate-300">
+                  MCap {formatCompactNumber(q.market_cap)}
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+interface ChatMessageRowProps {
+  msg: ChatMessageItem;
+  index: number;
+  isCopied: boolean;
+  onCopy: (content: string, index: number) => void;
+}
+
+const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
+  ({ msg, index, isCopied, onCopy }) => {
+    if (msg.role === 'user') {
+      return (
+        <div className="flex items-start gap-3 justify-end">
+          <div className="max-w-2xl rounded-2xl rounded-tr-sm bg-terminal-accent/20 border border-terminal-accent/35 text-slate-100 px-4 py-3 text-sm leading-relaxed">
+            {msg.content}
+          </div>
+          <div className="w-8 h-8 rounded-full bg-terminal-panel border border-white/[0.1] flex items-center justify-center text-slate-300 shrink-0">
+            <User className="w-4 h-4" />
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex items-start gap-3.5">
+        <div className="w-8 h-8 rounded-full bg-terminal-accent/15 border border-terminal-accent/30 flex items-center justify-center text-terminal-accentSoft shrink-0 mt-0.5">
+          <Sparkles className="w-4 h-4" />
+        </div>
+
+        <div className="flex-1 min-w-0 space-y-2.5">
+          <MarketDataStrip quotes={msg.market_data} />
+
+          <div className="text-sm text-slate-200 leading-relaxed py-0.5">
+            <MarkdownRenderer content={msg.content} sources={msg.sources} />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {msg.sources && msg.sources.length > 0 && <SourcesPopover sources={msg.sources} />}
+
+            <button
+              type="button"
+              onClick={() => onCopy(msg.content, index)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-terminal-card hover:bg-terminal-panelHover border border-white/[0.08] text-[11px] text-slate-400 hover:text-slate-100 transition"
+              title="Copy answer"
+            >
+              {isCopied ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-400" />
+                  <span className="text-emerald-400">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+
+            {msg.created_at && (
+              <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                {new Date(msg.created_at).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+);
 
 export const FinancialChatView: React.FC<FinancialChatViewProps> = ({
   messages,
@@ -28,6 +197,7 @@ export const FinancialChatView: React.FC<FinancialChatViewProps> = ({
   streamingText,
   streamingStatus,
   streamingSources,
+  streamingMarketData = [],
   streamingError,
   onSuggestionClick,
   suggestions,
@@ -39,11 +209,11 @@ export const FinancialChatView: React.FC<FinancialChatViewProps> = ({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streamingText, streamingStatus]);
 
-  const handleCopy = (content: string, index: number) => {
+  const handleCopy = useCallback((content: string, index: number) => {
     navigator.clipboard.writeText(content);
     setCopiedIndex(index);
     setTimeout(() => setCopiedIndex(null), 1800);
-  };
+  }, []);
 
   const defaultCards = [
     {
@@ -117,64 +287,13 @@ export const FinancialChatView: React.FC<FinancialChatViewProps> = ({
           </h1>
 
           {messages.map((msg, index) => (
-            <div key={index}>
-              {msg.role === 'user' ? (
-                <div className="flex items-start gap-3 justify-end">
-                  <div className="max-w-2xl rounded-2xl rounded-tr-sm bg-terminal-accent/20 border border-terminal-accent/35 text-slate-100 px-4 py-3 text-sm leading-relaxed">
-                    {msg.content}
-                  </div>
-                  <div className="w-8 h-8 rounded-full bg-terminal-panel border border-white/[0.1] flex items-center justify-center text-slate-300 shrink-0">
-                    <User className="w-4 h-4" />
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-start gap-3.5">
-                  <div className="w-8 h-8 rounded-full bg-terminal-accent/15 border border-terminal-accent/30 flex items-center justify-center text-terminal-accentSoft shrink-0 mt-0.5">
-                    <Sparkles className="w-4 h-4" />
-                  </div>
-
-                  <div className="flex-1 min-w-0 space-y-2.5">
-                    <div className="text-sm text-slate-200 leading-relaxed py-0.5">
-                      <MarkdownRenderer content={msg.content} sources={msg.sources} />
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      {msg.sources && msg.sources.length > 0 && (
-                        <SourcesPopover sources={msg.sources} />
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(msg.content, index)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-terminal-card hover:bg-terminal-panelHover border border-white/[0.08] text-[11px] text-slate-400 hover:text-slate-100 transition"
-                        title="Copy answer"
-                      >
-                        {copiedIndex === index ? (
-                          <>
-                            <Check className="w-3 h-3 text-emerald-400" />
-                            <span className="text-emerald-400">Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
-
-                      {msg.created_at && (
-                        <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                          {new Date(msg.created_at).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+            <ChatMessageRow
+              key={msg.id ?? `${msg.role}-${index}`}
+              msg={msg}
+              index={index}
+              isCopied={copiedIndex === index}
+              onCopy={handleCopy}
+            />
           ))}
 
           {/* Live Streaming Turn */}
@@ -191,6 +310,8 @@ export const FinancialChatView: React.FC<FinancialChatViewProps> = ({
                     <span>{streamingStatus}</span>
                   </div>
                 )}
+
+                <MarketDataStrip quotes={streamingMarketData} />
 
                 {streamingText ? (
                   <div className="text-sm text-slate-200 leading-relaxed py-0.5">

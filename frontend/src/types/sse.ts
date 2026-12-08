@@ -1,6 +1,6 @@
-import { SourceCitation } from './api';
+import { MarketDataQuoteItem, SourceCitation } from './api';
 
-export type SSEEventType = 'status' | 'sources' | 'token' | 'complete' | 'error';
+export type SSEEventType = 'status' | 'sources' | 'market_data' | 'token' | 'complete' | 'error';
 
 export interface SSEStatusPayload {
   step: string;
@@ -9,6 +9,10 @@ export interface SSEStatusPayload {
 
 export interface SSESourcesPayload {
   sources: SourceCitation[];
+}
+
+export interface SSEMarketDataPayload {
+  quotes: MarketDataQuoteItem[];
 }
 
 export interface SSETokenPayload {
