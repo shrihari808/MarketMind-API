@@ -4,10 +4,12 @@ High-Performance Financial RAG, Real-Time Market Intelligence & Multimodal Analy
 Clean Architecture, SOLID principles, and strict 512 MB RAM footprint.
 """
 
+import inspect
 import os
 import re
 import sys
 import time
+from typing import Any
 
 # Enforce single-thread BLAS/math execution to eliminate OpenBLAS memory retry errors
 # and guarantee low memory footprint (<512 MB RAM) on Windows and cloud hosts
@@ -16,16 +18,23 @@ os.environ["MKL_NUM_THREADS"] = "1"
 os.environ["OMP_NUM_THREADS"] = "1"
 
 from contextlib import asynccontextmanager
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 
+from app.api.deps import reset_dependency_singletons
 from app.core.config import get_settings
 from app.core.database import init_db, close_db
 from app.core.logging import logger
 from app.core.rate_limiter import IPRateLimitMiddleware
 from app.api.v2.router import api_v2_router
+from app.infrastructure.llm.gemini import GeminiLLMClient
+from app.infrastructure.market.yfinance_client import YFinanceMarketClient
+from app.infrastructure.scrapers.web_scraper import TrafilaturaWebScraper
+from app.infrastructure.search.factory import SearchEngineFactory
+from app.infrastructure.vector_store.lance_store import LanceVectorStore
 
 
 class NormalizePathMiddleware:
@@ -47,19 +56,100 @@ class NormalizePathMiddleware:
         await self.app(scope, receive, send)
 
 
+class ProcessTimeMiddleware:
+    """
+    Pure ASGI middleware measuring request processing time and injecting
+    `X-Process-Time` on `http.response.start` without buffering streaming bodies.
+    """
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        start_time = time.perf_counter()
+
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                duration = time.perf_counter() - start_time
+                if "headers" not in message:
+                    message["headers"] = []
+                headers = MutableHeaders(scope=message)
+                headers["X-Process-Time"] = f"{duration:.3f}s"
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+async def _close_adapter(adapter: Any) -> None:
+    """Best-effort non-fatal cleanup for async/sync infrastructure adapters."""
+    try:
+        aclose_fn = getattr(adapter, "aclose", None)
+        if callable(aclose_fn):
+            result = aclose_fn()
+            if inspect.isawaitable(result):
+                await result
+            return
+        close_fn = getattr(adapter, "close", None)
+        if callable(close_fn):
+            result = close_fn()
+            if inspect.isawaitable(result):
+                await result
+    except Exception as exc:
+        logger.debug(f"[Lifespan] Non-fatal cleanup notice for {type(adapter).__name__}: {exc}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
     Manages application startup and shutdown events.
-    Initializes database tables and releases connection pools cleanly.
+    Initializes database tables, shared infrastructure singletons, and releases connection pools cleanly.
     """
     logger.info("Initializing MarketMind API v2 application...")
     await init_db()
+
+    settings = get_settings()
+    llm_client = GeminiLLMClient()
+    app.state.llm_client = llm_client
+    app.state.query_analyzer_llm_client = GeminiLLMClient(
+        model_name=settings.GEMINI_QUERY_ANALYZER_MODEL,
+        thinking_level="minimal",
+        timeout_ms=20_000,
+    )
+    app.state.market_client = YFinanceMarketClient()
+    app.state.search_engine = SearchEngineFactory.get_search_engine()
+    app.state.scraper = TrafilaturaWebScraper(timeout_seconds=settings.SCRAPER_TIMEOUT_SECONDS)
+    app.state.vector_store = LanceVectorStore(llm_client=app.state.llm_client)
+
     logger.info("MarketMind API v2 startup complete. Ready for requests.")
-    yield
-    logger.info("Shutting down MarketMind API v2 application...")
-    await close_db()
-    logger.info("MarketMind API v2 shutdown complete.")
+    try:
+        yield
+    finally:
+        logger.info("Shutting down MarketMind API v2 application...")
+        singleton_attrs = (
+            "vector_store",
+            "scraper",
+            "search_engine",
+            "market_client",
+            "query_analyzer_llm_client",
+            "llm_client",
+        )
+        seen_ids: set[int] = set()
+        for attr_name in singleton_attrs:
+            client = getattr(app.state, attr_name, None)
+            if client is None:
+                continue
+            obj_id = id(client)
+            if obj_id not in seen_ids:
+                seen_ids.add(obj_id)
+                await _close_adapter(client)
+            setattr(app.state, attr_name, None)
+
+        reset_dependency_singletons(app)
+        await close_db()
+        logger.info("MarketMind API v2 shutdown complete.")
 
 
 # Initialize FastAPI application
@@ -94,14 +184,8 @@ app.add_middleware(
 )
 
 
-# --- 4. Request Timing & Process Monitoring Middleware ---
-@app.middleware("http")
-async def process_time_middleware(request: Request, call_next):
-    start_time = time.time()
-    response: Response = await call_next(request)
-    duration = time.time() - start_time
-    response.headers["X-Process-Time"] = f"{duration:.3f}s"
-    return response
+# --- 4. Request Timing & Process Monitoring Middleware (Pure ASGI) ---
+app.add_middleware(ProcessTimeMiddleware)
 
 
 # --- 5. Global Exception Handler ---

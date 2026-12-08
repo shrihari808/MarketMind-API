@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { MarketDataQuoteItem, SourceCitation } from '../types/api';
-import { SSEStatusPayload, SSEErrorPayload } from '../types/sse';
+import { SSEStatusPayload, SSEErrorPayload, SSECompletePayload } from '../types/sse';
 import { buildApiUrl } from '../lib/api';
 
 export interface StreamState {
@@ -84,6 +84,7 @@ export function useSSEStream(clientId: string) {
       isFormData = false,
       onToken,
       onComplete,
+      onError,
     }: {
       endpoint: string;
       body: any;
@@ -92,8 +93,10 @@ export function useSSEStream(clientId: string) {
       onComplete?: (
         fullText: string,
         sources: SourceCitation[],
-        marketData: MarketDataQuoteItem[]
+        marketData: MarketDataQuoteItem[],
+        completePayload?: SSECompletePayload
       ) => void;
+      onError?: (errorPayload: SSEErrorPayload) => boolean | void;
     }) => {
       // Advance stream generation before aborting any prior stream so stale
       // catch/finally blocks from superseded streams cannot clobber state.
@@ -120,6 +123,7 @@ export function useSSEStream(clientId: string) {
       let accumulatedText = '';
       let accumulatedSources: SourceCitation[] = [];
       let accumulatedMarketData: MarketDataQuoteItem[] = [];
+      let completePayload: SSECompletePayload | undefined = undefined;
 
       try {
         const headers: Record<string, string> = {
@@ -144,16 +148,46 @@ export function useSSEStream(clientId: string) {
 
         if (response.status === 429) {
           const retry = response.headers.get('Retry-After') || '60';
-          throw new Error(`Rate limit exceeded (25 req/min). Please try again in ${retry} seconds.`);
+          const rateMsg = `Rate limit exceeded (25 req/min). Please try again in ${retry} seconds.`;
+          const handled = onError?.({ code: 'RATE_LIMITED', message: rateMsg });
+          if (handled === true) {
+            if (streamIdRef.current === streamId) {
+              setStreamState((prev) => ({
+                ...prev,
+                isStreaming: false,
+                statusMessage: '',
+              }));
+            }
+            return;
+          }
+          throw new Error(rateMsg);
         }
 
         if (!response.ok) {
           let errText = `Server error ${response.status}: ${response.statusText}`;
+          let errorPayload: SSEErrorPayload = { message: errText };
           try {
             const errJson = await response.json();
-            errText = errJson.detail || errJson.error || errText;
+            errText = errJson.message || errJson.detail || errJson.error || errText;
+            errorPayload = {
+              code: errJson.code,
+              message: errText,
+              error: errJson.error,
+              detail: errJson.detail,
+            };
           } catch {
             // ignore
+          }
+          const handled = onError?.(errorPayload);
+          if (handled === true) {
+            if (streamIdRef.current === streamId) {
+              setStreamState((prev) => ({
+                ...prev,
+                isStreaming: false,
+                statusMessage: '',
+              }));
+            }
+            return;
           }
           throw new Error(errText);
         }
@@ -197,68 +231,18 @@ export function useSSEStream(clientId: string) {
               const rawData = trimmed.replace('data:', '').trim();
               if (!rawData) continue;
 
+              let parsed: any = null;
+              let isJson = false;
               try {
-                const parsed = JSON.parse(rawData);
-                if (streamIdRef.current !== streamId) return;
+                parsed = JSON.parse(rawData);
+                isJson = true;
+              } catch {
+                isJson = false;
+              }
 
-                // 1. Token chunk detection (by event or payload fields)
-                if (currentEvent === 'token' || parsed.token !== undefined || parsed.text !== undefined) {
-                  const tokenStr = parsed.token ?? parsed.text ?? (typeof parsed === 'string' ? parsed : '');
-                  accumulatedText += tokenStr;
-                  pendingTextRef.current = accumulatedText;
-                  scheduleTokenFlush(streamId);
-                  if (onToken) onToken(tokenStr, accumulatedText);
-                }
-                // 2. Sources metadata detection
-                else if (currentEvent === 'sources' || parsed.sources !== undefined) {
-                  const sourcesList = parsed.sources || (Array.isArray(parsed) ? parsed : []);
-                  if (Array.isArray(sourcesList)) {
-                    accumulatedSources = sourcesList;
-                    setStreamState((prev) => ({
-                      ...prev,
-                      sources: accumulatedSources,
-                    }));
-                  }
-                }
-                // 3. Market data snapshot detection
-                else if (currentEvent === 'market_data' || Array.isArray(parsed.quotes)) {
-                  const quotesList = Array.isArray(parsed.quotes)
-                    ? parsed.quotes
-                    : Array.isArray(parsed)
-                      ? parsed
-                      : [];
-                  if (quotesList.length > 0) {
-                    accumulatedMarketData = quotesList as MarketDataQuoteItem[];
-                    setStreamState((prev) => ({
-                      ...prev,
-                      marketData: accumulatedMarketData,
-                    }));
-                  }
-                }
-                // 4. Status stepper detection
-                else if (currentEvent === 'status' || parsed.step !== undefined) {
-                  const statusPayload = parsed as SSEStatusPayload;
-                  setStreamState((prev) => ({
-                    ...prev,
-                    statusStep: statusPayload.step || 'processing',
-                    statusMessage: statusPayload.message || 'Processing query...',
-                  }));
-                }
-                // 5. Complete event detection
-                else if (currentEvent === 'complete' || parsed.tokens_used !== undefined) {
-                  // Stream completed normally
-                }
-                // 6. Error event detection
-                else if (currentEvent === 'error' || parsed.error !== undefined) {
-                  const errorPayload = parsed as SSEErrorPayload;
-                  throw new Error(errorPayload.message || errorPayload.error || errorPayload.detail || 'Streaming error');
-                }
-              } catch (e: any) {
-                if (streamIdRef.current !== streamId) return;
-                // If it's a re-thrown streaming error from above, bubble up
-                if (e.message && (currentEvent === 'error' || e.message.includes('Streaming error') || e.message.includes('Generation error'))) {
-                  throw e;
-                }
+              if (streamIdRef.current !== streamId) return;
+
+              if (!isJson) {
                 // If it's a JSON parse error on non-json plain text stream, treat as raw token
                 if (currentEvent === 'token' || currentEvent === 'message') {
                   accumulatedText += rawData;
@@ -266,6 +250,76 @@ export function useSSEStream(clientId: string) {
                   scheduleTokenFlush(streamId);
                   if (onToken) onToken(rawData, accumulatedText);
                 }
+                continue;
+              }
+
+              // 1. Token chunk detection (by event or payload fields)
+              if (currentEvent === 'token' || parsed.token !== undefined || parsed.text !== undefined) {
+                const tokenStr = parsed.token ?? parsed.text ?? (typeof parsed === 'string' ? parsed : '');
+                accumulatedText += tokenStr;
+                pendingTextRef.current = accumulatedText;
+                scheduleTokenFlush(streamId);
+                if (onToken) onToken(tokenStr, accumulatedText);
+              }
+              // 2. Sources metadata detection
+              else if (currentEvent === 'sources' || parsed.sources !== undefined) {
+                const sourcesList = parsed.sources || (Array.isArray(parsed) ? parsed : []);
+                if (Array.isArray(sourcesList)) {
+                  accumulatedSources = sourcesList;
+                  setStreamState((prev) => ({
+                    ...prev,
+                    sources: accumulatedSources,
+                  }));
+                }
+              }
+              // 3. Market data snapshot detection
+              else if (currentEvent === 'market_data' || Array.isArray(parsed.quotes)) {
+                const quotesList = Array.isArray(parsed.quotes)
+                  ? parsed.quotes
+                  : Array.isArray(parsed)
+                    ? parsed
+                    : [];
+                if (quotesList.length > 0) {
+                  accumulatedMarketData = quotesList as MarketDataQuoteItem[];
+                  setStreamState((prev) => ({
+                    ...prev,
+                    marketData: accumulatedMarketData,
+                  }));
+                }
+              }
+              // 4. Status stepper detection
+              else if (currentEvent === 'status' || parsed.step !== undefined) {
+                const statusPayload = parsed as SSEStatusPayload;
+                setStreamState((prev) => ({
+                  ...prev,
+                  statusStep: statusPayload.step || 'processing',
+                  statusMessage: statusPayload.message || 'Processing query...',
+                }));
+              }
+              // 5. Complete event detection
+              else if (currentEvent === 'complete' || parsed.tokens_used !== undefined) {
+                completePayload = parsed as SSECompletePayload;
+              }
+              // 6. Error event detection
+              else if (currentEvent === 'error' || parsed.error !== undefined) {
+                const errorPayload = parsed as SSEErrorPayload;
+                const handled = onError?.(errorPayload);
+                if (handled === true) {
+                  try {
+                    await reader.cancel();
+                  } catch {
+                    // ignore
+                  }
+                  if (streamIdRef.current === streamId) {
+                    setStreamState((prev) => ({
+                      ...prev,
+                      isStreaming: false,
+                      statusMessage: '',
+                    }));
+                  }
+                  return;
+                }
+                throw new Error(errorPayload.message || errorPayload.error || errorPayload.detail || 'Streaming error');
               }
             }
           }
@@ -283,7 +337,7 @@ export function useSSEStream(clientId: string) {
         }));
 
         if (onComplete) {
-          onComplete(accumulatedText, accumulatedSources, accumulatedMarketData);
+          onComplete(accumulatedText, accumulatedSources, accumulatedMarketData, completePayload);
         }
       } catch (err: any) {
         if (streamIdRef.current !== streamId) return;

@@ -169,6 +169,26 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = Field(default=True, description="Enable or disable IP rate limiting")
     RATE_LIMIT_PER_MINUTE: int = Field(default=25, description="Maximum allowed requests per minute per IP")
 
+    # Contextual Retrieval (#13)
+    ENABLE_CONTEXTUAL_FILING_SUMMARIES: bool = Field(
+        default=False,
+        description="When True, uses Flash-Lite during DocumentVaultService.index_document() to prepend a 1-2 sentence situated context summary per chunk (falls back to deterministic header on error)"
+    )
+
+    # Gemini PDF Server-Side Context Caching (#16)
+    PDF_CONTEXT_CACHE_ENABLED: bool = Field(
+        default=True,
+        description="Enable Gemini server-side explicit context caching for multi-turn PDF Q&A"
+    )
+    PDF_CONTEXT_CACHE_MIN_BYTES: int = Field(
+        default=100_000,
+        description="Minimum PDF payload size in bytes before attempting server-side context caching"
+    )
+    PDF_CONTEXT_CACHE_TTL_SECONDS: int = Field(
+        default=1800,
+        description="Server-side Gemini CachedContent TTL in seconds (default 30 mins)"
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

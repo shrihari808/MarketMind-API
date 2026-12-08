@@ -87,10 +87,20 @@ class RedditRAGService:
 
         return None
 
+    @staticmethod
+    def _select_reddit_citations(citations: List[SourceCitation]) -> List[SourceCitation]:
+        """Selects top Reddit thread citations, falling back to general Reddit or top results."""
+        return (
+            [c for c in citations if "reddit.com/r/" in (c.url or "")][:4]
+            or [c for c in citations if "reddit.com" in (c.url or "")][:4]
+            or list(citations[:3])
+        )
+
     async def analyze_sentiment(
         self,
         topic: str,
-        country: str = "IN"
+        country: str = "IN",
+        prefetched_citations: Optional[List[SourceCitation]] = None,
     ) -> CommunitySentimentResult:
         """
         Searches Reddit for discussions on the topic, parses threads,
@@ -99,22 +109,29 @@ class RedditRAGService:
         from app.core.config import get_settings
         settings = get_settings()
 
-        search_query = self._build_search_query(topic, country)
-        logger.info(f"[RedditRAGService] Searching Reddit discussions for topic='{topic}': query='{search_query}'")
-
-        citations = await self.search_engine.search(
-            search_query,
-            max_results=settings.MAX_SEARCH_RESULTS,
-            country=country,
-            timelimit="m",
-        )
-        reddit_citations = [c for c in citations if "reddit.com/r/" in c.url][:4]
-
-        if not reddit_citations:
-            logger.info(f"[RedditRAGService] No direct Reddit links found for '{topic}'. Using top {min(len(citations), 3)} general discussions.")
-            reddit_citations = citations[:3]
+        if prefetched_citations is not None:
+            reddit_citations = self._select_reddit_citations(prefetched_citations)
+            logger.info(
+                f"[RedditRAGService] Reusing {len(reddit_citations)} prefetched citation(s) for topic='{topic}'."
+            )
         else:
-            logger.info(f"[RedditRAGService] Found {len(reddit_citations)} Reddit thread citations.")
+            search_query = self._build_search_query(topic, country)
+            logger.info(f"[RedditRAGService] Searching Reddit discussions for topic='{topic}': query='{search_query}'")
+
+            citations = await self.search_engine.search(
+                search_query,
+                max_results=settings.MAX_SEARCH_RESULTS,
+                country=country,
+                timelimit="m",
+            )
+            reddit_citations = self._select_reddit_citations(citations)
+            if not any("reddit.com" in (c.url or "") for c in reddit_citations):
+                logger.info(
+                    f"[RedditRAGService] No direct Reddit links found for '{topic}'. "
+                    f"Using top {len(reddit_citations)} general discussions."
+                )
+            else:
+                logger.info(f"[RedditRAGService] Found {len(reddit_citations)} Reddit thread citations.")
 
         # Concurrently fetch thread contents
         logger.info(f"[RedditRAGService] Fetching content for {len(reddit_citations)} thread(s)...")
@@ -189,14 +206,22 @@ Synthesize a comprehensive sentiment report with:
         country: str = "IN"
     ) -> AsyncIterator[SSEMessage]:
         """Streams sentiment discovery progress and final synthesis."""
+        from app.core.config import get_settings
+        settings = get_settings()
+
         yield SSEMessage(
             event="status",
             data={"step": "discovering_reddit", "message": f"Discovering Reddit discussions on {topic}..."}
         )
 
         search_query = self._build_search_query(topic, country)
-        citations = await self.search_engine.search(search_query, max_results=5, country=country, timelimit="m")
-        reddit_citations = [c for c in citations if "reddit.com" in c.url] or citations[:3]
+        citations = await self.search_engine.search(
+            search_query,
+            max_results=settings.MAX_SEARCH_RESULTS,
+            country=country,
+            timelimit="m",
+        )
+        reddit_citations = self._select_reddit_citations(citations)
 
         yield SSEMessage(
             event="sources",
@@ -208,7 +233,11 @@ Synthesize a comprehensive sentiment report with:
             data={"step": "analyzing_sentiment", "message": "Evaluating retail sentiment and community arguments..."}
         )
 
-        sentiment = await self.analyze_sentiment(topic, country)
+        sentiment = await self.analyze_sentiment(
+            topic,
+            country,
+            prefetched_citations=reddit_citations,
+        )
 
         # Stream narrative summary in chunks
         summary_tokens = sentiment.summary.split(" ")

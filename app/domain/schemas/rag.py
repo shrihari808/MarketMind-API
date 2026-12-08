@@ -68,6 +68,18 @@ class RAGStageTimings(BaseModel):
     crag_ms: float = 0.0
     vault_passages_count: int = 0
     llm_error: Optional[str] = None
+    out_of_range_citations: List[int] = Field(
+        default_factory=list,
+        description="Inline [N] citation indices in the answer not present in emitted sources"
+    )
+    market_data_grounded: bool = Field(
+        default=False,
+        description="True when [Market Data] context was injected and referenced in the generated answer"
+    )
+    abstention_detected: bool = Field(
+        default=False,
+        description="True when deterministic check detects a lack-of-data / insufficient-information abstention"
+    )
 
 
 class RAGResult(BaseModel):

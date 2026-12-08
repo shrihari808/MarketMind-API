@@ -6,7 +6,9 @@ and batched text embeddings.
 """
 
 import asyncio
+import hashlib
 import re
+import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Type, TypeVar
 from pydantic import BaseModel
 from google import genai
@@ -14,7 +16,7 @@ from google.genai import types
 
 from app.core.config import get_settings
 from app.core.logging import logger
-from app.domain.interfaces.llm import LLMClient
+from app.domain.interfaces.llm import LLMClient, PDFCacheExpiredError
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -37,6 +39,9 @@ class GeminiLLMClient(LLMClient):
         self.timeout_ms = timeout_ms if timeout_ms is not None else settings.GEMINI_TIMEOUT_MS
         self.embedding_model_name = settings.GEMINI_EMBEDDING_MODEL
         self._client: Optional[genai.Client] = None
+        # In-memory deduplication registry:
+        # (sha256(file_bytes), model_name, sha256(system_prompt or "")) -> (cache_name, monotonic_expires_at)
+        self._pdf_cache_registry: Dict[Tuple[str, str, str], Tuple[str, float]] = {}
 
         if self.api_key:
             self._client = genai.Client(
@@ -138,11 +143,15 @@ class GeminiLLMClient(LLMClient):
         temperature: Optional[float] = None,
         response_mime_type: Optional[str] = None,
         response_schema: Optional[Type[BaseModel]] = None,
+        cached_content: Optional[str] = None,
     ) -> types.GenerateContentConfig:
         """Builds a model-compatible GenerateContentConfig for Gemini 2.x/3.x/4.x."""
         config_kwargs: Dict[str, Any] = {}
 
-        if system_prompt:
+        if cached_content:
+            # Gemini API forbids setting system_instruction when cached_content is referenced
+            config_kwargs["cached_content"] = cached_content
+        elif system_prompt:
             config_kwargs["system_instruction"] = system_prompt
         if self._supports_sampling_params(self.model_name) and temperature is not None:
             config_kwargs["temperature"] = temperature
@@ -158,6 +167,35 @@ class GeminiLLMClient(LLMClient):
             )
 
         return types.GenerateContentConfig(**config_kwargs)
+
+    def clear_pdf_cache_registry(self) -> None:
+        """Clears the in-memory PDF context cache deduplication registry."""
+        self._pdf_cache_registry.clear()
+
+    def _evict_cache_id(self, cache_id: str) -> None:
+        """Removes any registry entries matching an expired or missing cache_id."""
+        stale_keys = [k for k, (name, _) in self._pdf_cache_registry.items() if name == cache_id]
+        for k in stale_keys:
+            self._pdf_cache_registry.pop(k, None)
+
+    async def aclose(self) -> None:
+        """Closes underlying SDK async/sync HTTP clients and clears cached handles."""
+        client = self._client
+        self._client = None
+        self.clear_pdf_cache_registry()
+        if client is None:
+            return
+        try:
+            aio_client = getattr(client, "aio", None)
+            if aio_client is not None and hasattr(aio_client, "aclose"):
+                await aio_client.aclose()
+        except Exception as e:
+            logger.debug(f"[GeminiLLMClient] Non-fatal aio.aclose error: {e}")
+        try:
+            if hasattr(client, "close"):
+                client.close()
+        except Exception as e:
+            logger.debug(f"[GeminiLLMClient] Non-fatal client.close error: {e}")
 
     def _get_client(self) -> genai.Client:
         if self._client:
@@ -305,6 +343,127 @@ class GeminiLLMClient(LLMClient):
                 await asyncio.sleep(0)
 
         logger.info(f"[GeminiLLMClient] Multimodal stream completed ({chunk_count} chunks generated).")
+
+    async def get_or_create_pdf_cache(
+        self,
+        file_bytes: bytes,
+        mime_type: str = "application/pdf",
+        system_prompt: Optional[str] = None,
+        ttl_seconds: Optional[int] = None,
+        display_name: Optional[str] = None,
+    ) -> Optional[str]:
+        """
+        Creates or reuses a Gemini server-side CachedContent handle for a PDF payload.
+        Returns None cleanly when disabled, below minimum size threshold, or on any creation error.
+        """
+        settings = get_settings()
+        if not settings.PDF_CONTEXT_CACHE_ENABLED or not file_bytes:
+            return None
+        if len(file_bytes) < settings.PDF_CONTEXT_CACHE_MIN_BYTES:
+            logger.debug(
+                f"[GeminiLLMClient] Skipping PDF context cache: {len(file_bytes):,} bytes "
+                f"< min {settings.PDF_CONTEXT_CACHE_MIN_BYTES:,} bytes."
+            )
+            return None
+
+        file_hash = hashlib.sha256(file_bytes).hexdigest()
+        sys_hash = hashlib.sha256((system_prompt or "").encode("utf-8")).hexdigest()
+        reg_key = (file_hash, self.model_name, sys_hash)
+
+        existing = self._pdf_cache_registry.get(reg_key)
+        if existing is not None:
+            cached_name, expires_at = existing
+            if expires_at > time.monotonic() + 30.0:
+                logger.debug(f"[GeminiLLMClient] Reusing server-side PDF context cache: {cached_name}")
+                return cached_name
+            self._pdf_cache_registry.pop(reg_key, None)
+
+        try:
+            client = self._get_client()
+            pdf_part = types.Part.from_bytes(data=file_bytes, mime_type=mime_type)
+            ttl = max(1, int(ttl_seconds if ttl_seconds is not None else settings.PDF_CONTEXT_CACHE_TTL_SECONDS))
+
+            cache_cfg_kwargs: Dict[str, Any] = {
+                "contents": [pdf_part],
+                "ttl": f"{ttl}s",
+            }
+            if system_prompt:
+                cache_cfg_kwargs["system_instruction"] = system_prompt
+            if display_name and display_name.strip():
+                cache_cfg_kwargs["display_name"] = display_name.strip()[:128]
+
+            cached_content = await client.aio.caches.create(
+                model=self.model_name,
+                config=types.CreateCachedContentConfig(**cache_cfg_kwargs),
+            )
+            cache_name = getattr(cached_content, "name", None)
+            if not cache_name:
+                logger.warning("[GeminiLLMClient] caches.create returned empty cache name; falling back inline.")
+                return None
+
+            self._pdf_cache_registry[reg_key] = (cache_name, time.monotonic() + ttl)
+            logger.info(
+                f"[GeminiLLMClient] Created server-side PDF context cache '{cache_name}' "
+                f"({len(file_bytes):,} bytes, ttl={ttl}s)."
+            )
+            return cache_name
+        except Exception as exc:
+            logger.warning(
+                f"[GeminiLLMClient] Server-side PDF context cache creation failed ({exc}); "
+                f"falling back to inline multimodal bytes."
+            )
+            return None
+
+    @staticmethod
+    def _is_cache_expired_exception(exc: Exception) -> bool:
+        msg = str(exc).lower()
+        code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+        if code == 404:
+            return True
+        if code == 403 and ("cache" in msg or "cachedcontent" in msg or "cached_content" in msg):
+            return True
+        if any(marker in msg for marker in ("404", "not_found", "not found", "expired")):
+            return True
+        if ("cachedcontent" in msg or "cached_content" in msg) and any(
+            marker in msg for marker in ("invalid", "missing", "permission_denied", "403", "not exist")
+        ):
+            return True
+        return False
+
+    async def generate_cached_multimodal_stream(
+        self,
+        prompt: str,
+        cache_id: str,
+    ) -> AsyncIterator[str]:
+        """
+        Streams analysis using a Gemini server-side CachedContent handle.
+        Raises PDFCacheExpiredError (and evicts cache_id) if the cache is missing or expired.
+        """
+        client = self._get_client()
+        config = self._build_generation_config(cached_content=cache_id)
+        logger.info(
+            f"[GeminiLLMClient] Starting cached multimodal stream with cache_id={cache_id}, "
+            f"model={self.model_name}, thinking={self._resolve_thinking_level(self.model_name, self.thinking_level)}"
+        )
+
+        try:
+            stream = await client.aio.models.generate_content_stream(
+                model=self.model_name,
+                contents=prompt,
+                config=config,
+            )
+            chunk_count = 0
+            async for chunk in stream:
+                if chunk.text:
+                    chunk_count += 1
+                    yield chunk.text
+                    await asyncio.sleep(0)
+            logger.info(f"[GeminiLLMClient] Cached multimodal stream completed ({chunk_count} chunks generated).")
+        except Exception as exc:
+            if self._is_cache_expired_exception(exc):
+                self._evict_cache_id(cache_id)
+                raise PDFCacheExpiredError(str(exc)) from exc
+            raise
 
     async def get_embeddings(
         self,

@@ -4,12 +4,14 @@ Provides multi-document indexing, semantic chunking with page tracking,
 metadata filtering, and institutional cross-document RAG synthesis using LanceDB.
 """
 
+import asyncio
 import time
 import uuid
 from io import BytesIO
 from typing import AsyncIterator, List, Dict, Any, Optional
 import pypdf
 
+from app.core.chunking import chunk_text_structural
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.domain.interfaces.llm import LLMClient
@@ -53,20 +55,38 @@ class DocumentVaultService:
 
     @staticmethod
     def _chunk_text(text: str, chunk_size: int = 400, overlap: int = 50) -> List[str]:
-        """Splits document text into word chunks with overlap."""
-        words = text.split()
-        if len(words) <= chunk_size:
-            return [text]
+        """Splits document text into structure- and table-aware word chunks with overlap."""
+        return chunk_text_structural(
+            text,
+            chunk_size=chunk_size,
+            overlap=overlap,
+            unit="words",
+        )
 
-        chunks = []
-        start = 0
-        while start < len(words):
-            end = min(start + chunk_size, len(words))
-            chunks.append(" ".join(words[start:end]))
-            if end >= len(words):
-                break
-            start += chunk_size - overlap
-        return chunks
+    @staticmethod
+    def _format_filing_header(
+        ticker: str,
+        title: str,
+        doc_type: str,
+        fiscal_year: Optional[int],
+        quarter: Optional[str],
+        page_number: int,
+    ) -> str:
+        """Formats a deterministic contextual header for indexed filing chunks."""
+        clean_ticker = (ticker or "").strip().upper() or "UNKNOWN"
+        clean_title = " ".join((title or "").split()) or "Corporate Filing"
+        clean_doc_type = (doc_type or "general").strip() or "general"
+        clean_quarter = (quarter or "").strip().upper()
+        has_fy = fiscal_year is not None and fiscal_year > 0
+        if has_fy and clean_quarter:
+            period = f"FY{fiscal_year} {clean_quarter}"
+        elif has_fy:
+            period = f"FY{fiscal_year}"
+        elif clean_quarter:
+            period = clean_quarter
+        else:
+            period = "General"
+        return f"[{clean_ticker} | {clean_title} | {clean_doc_type} | {period} | Page {page_number}]"
 
     def _extract_text_and_pages(
         self,
@@ -145,6 +165,96 @@ class DocumentVaultService:
 
         if not chunks:
             raise ValueError(f"No valid passages generated from document '{filename}'.")
+
+        settings = get_settings()
+        if settings.ENABLE_CONTEXTUAL_FILING_SUMMARIES:
+            summarizer: LLMClient = self.llm
+            tmp_summarizer: Optional[GeminiLLMClient] = None
+            if (
+                isinstance(self.llm, GeminiLLMClient)
+                and getattr(self.llm, "model_name", None) != settings.GEMINI_QUERY_ANALYZER_MODEL
+            ):
+                tmp_summarizer = GeminiLLMClient(
+                    model_name=settings.GEMINI_QUERY_ANALYZER_MODEL,
+                    thinking_level="minimal",
+                    timeout_ms=20_000,
+                )
+                summarizer = tmp_summarizer
+
+            sem = asyncio.Semaphore(4)
+
+            async def _contextualize_chunk(chunk_dict: Dict[str, Any]) -> Dict[str, Any]:
+                page_num = int(chunk_dict["page_number"])
+                raw_text = str(chunk_dict["text"])
+                header = self._format_filing_header(
+                    ticker=clean_ticker,
+                    title=clean_title,
+                    doc_type=clean_doc_type,
+                    fiscal_year=fiscal_year,
+                    quarter=quarter,
+                    page_number=page_num,
+                )
+                clean_q = (quarter or "").strip().upper()
+                has_fy = fiscal_year is not None and fiscal_year > 0
+                if has_fy and clean_q:
+                    period_label = f"FY{fiscal_year} {clean_q}"
+                elif has_fy:
+                    period_label = f"FY{fiscal_year}"
+                elif clean_q:
+                    period_label = clean_q
+                else:
+                    period_label = "General"
+
+                prompt = (
+                    f"Document: {clean_title} ({clean_ticker}, {clean_doc_type}, {period_label}, Page {page_num})\n\n"
+                    f"Excerpt:\n{raw_text}\n\n"
+                    "Provide a concise 1-2 sentence situated context summary describing what this excerpt covers "
+                    "within the filing. Output only the summary sentences."
+                )
+                try:
+                    async with sem:
+                        summary = await summarizer.generate_text(
+                            prompt=prompt,
+                            system_prompt="You write concise 1-2 sentence situated context summaries for corporate filing excerpts.",
+                        )
+                    clean_summary = " ".join((summary or "").split())
+                    if clean_summary:
+                        return {
+                            "page_number": page_num,
+                            "text": f"{header}\nContext: {clean_summary}\n{raw_text}",
+                        }
+                    logger.warning(
+                        f"[DocumentVault] Empty contextual summary for '{clean_title}' page {page_num}; using deterministic header."
+                    )
+                except Exception as ctx_err:
+                    logger.warning(
+                        f"[DocumentVault] Contextual summary failed for '{clean_title}' page {page_num}: {ctx_err}. "
+                        "Falling back to deterministic header."
+                    )
+                return {
+                    "page_number": page_num,
+                    "text": f"{header}\n{raw_text}",
+                }
+
+            try:
+                chunks = list(await asyncio.gather(*[_contextualize_chunk(c) for c in chunks]))
+            finally:
+                if tmp_summarizer is not None and hasattr(tmp_summarizer, "aclose"):
+                    try:
+                        await tmp_summarizer.aclose()
+                    except Exception as close_err:
+                        logger.debug(f"[DocumentVault] Non-fatal summarizer close error: {close_err}")
+        else:
+            for c in chunks:
+                header = self._format_filing_header(
+                    ticker=clean_ticker,
+                    title=clean_title,
+                    doc_type=clean_doc_type,
+                    fiscal_year=fiscal_year,
+                    quarter=quarter,
+                    page_number=int(c["page_number"]),
+                )
+                c["text"] = f"{header}\n{c['text']}"
 
         metadata = {
             "doc_id": doc_id,
