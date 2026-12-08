@@ -3,7 +3,7 @@ Pydantic Schemas for Retrieval-Augmented Generation (RAG) Pipelines.
 """
 
 from typing import List, Optional, Literal, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class RAGQueryRequest(BaseModel):
@@ -64,6 +64,9 @@ class RAGStageTimings(BaseModel):
     scrape_success_count: int = 0
     passages_extracted: int = 0
     passages_selected: int = 0
+    crag_triggered: bool = False
+    crag_ms: float = 0.0
+    vault_passages_count: int = 0
     llm_error: Optional[str] = None
 
 
@@ -80,7 +83,7 @@ class RAGResult(BaseModel):
 
 class SSEMessage(BaseModel):
     """Standardized Server-Sent Events (SSE) packet format."""
-    event: Literal["status", "sources", "token", "error", "complete"]
+    event: Literal["status", "sources", "market_data", "token", "error", "complete"]
     data: Dict[str, Any]
 
     def to_sse(self) -> str:
@@ -105,6 +108,10 @@ class QueryAnalysisResult(BaseModel):
     is_financial: bool = Field(default=True, description="Whether query relates to finance, stocks, economy, or business")
     financial_reason: Optional[str] = Field(default=None, description="Explanation for classification")
     detected_ticker: Optional[str] = Field(default=None, description="Resolved ticker symbol if found (e.g. RELIANCE.NS, AAPL)")
+    detected_tickers: List[str] = Field(
+        default_factory=list,
+        description="Up to 3 resolved ticker symbols for single, demerged, or comparative queries",
+    )
     company_name: Optional[str] = Field(default=None, description="Extracted company name if present")
     requires_market_data: bool = Field(default=False, description="True if real-time price or fundamentals are needed")
     query_intent: QueryIntent = Field(
@@ -118,6 +125,30 @@ class QueryAnalysisResult(BaseModel):
     sub_queries: List[str] = Field(default_factory=list, description="Targeted sub-queries for multi-angle retrieval")
     target_date: Optional[str] = Field(default=None, description="Extracted date or time constraint if specified")
     reformulated_query: Optional[str] = Field(default=None, description="Context-enriched query if it was a follow-up")
+
+    @model_validator(mode="after")
+    def _sync_detected_tickers(self) -> "QueryAnalysisResult":
+        cleaned: List[str] = []
+        seen = set()
+        for t in self.detected_tickers:
+            val = (t or "").strip()
+            if val and val not in seen:
+                seen.add(val)
+                cleaned.append(val)
+            if len(cleaned) >= 3:
+                break
+
+        if self.detected_ticker is not None:
+            primary = self.detected_ticker.strip()
+            self.detected_ticker = primary or None
+
+        if not cleaned and self.detected_ticker:
+            cleaned = [self.detected_ticker]
+        elif cleaned and not self.detected_ticker:
+            self.detected_ticker = cleaned[0]
+
+        self.detected_tickers = cleaned
+        return self
 
 
 class CommunitySentimentResult(BaseModel):

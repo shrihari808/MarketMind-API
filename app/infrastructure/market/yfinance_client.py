@@ -239,6 +239,12 @@ class YFinanceMarketClient(MarketDataClient):
         "SQ": "XYZ",
     }
 
+    # Demerged entity expansion for multi-ticker query analysis
+    DEMERGER_TICKERS: Dict[str, List[str]] = {
+        "tata motors": ["TMPV.NS", "TMCV.NS"],
+        "tatamotors": ["TMPV.NS", "TMCV.NS"],
+    }
+
     @classmethod
     def _normalize_ticker(cls, ticker: str) -> str:
         """Maps known legacy/demerged tickers to their current active Yahoo Finance symbol."""

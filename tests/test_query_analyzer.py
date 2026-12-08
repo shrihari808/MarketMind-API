@@ -210,3 +210,110 @@ async def test_analyze_llm_preserves_query_intent_and_timelimit():
     assert result.search_timelimit == "y"
     assert result.detected_ticker == "TMPV.NS"
     assert len(result.sub_queries) == 3
+
+
+# ---------------------------------------------------------------------------
+# Wave 2 Acceptance Tests: Multi-Ticker & Demerger Resolution (#7)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_heuristic_multi_ticker_comparison_ordering_and_span_dedup():
+    analyzer = QueryAnalyzer()
+
+    # Ordered by first occurrence in query
+    res_tcs_infy = await analyzer._heuristic_fallback("Compare TCS vs Infosys revenue growth", "IN")
+    assert res_tcs_infy.query_intent == "comparison"
+    assert res_tcs_infy.detected_tickers == ["TCS.NS", "INFY.NS"]
+    assert res_tcs_infy.detected_ticker == "TCS.NS"
+
+    res_infy_tcs = await analyzer._heuristic_fallback("Infosys vs TCS valuation multiples", "IN")
+    assert res_infy_tcs.detected_tickers == ["INFY.NS", "TCS.NS"]
+    assert res_infy_tcs.detected_ticker == "INFY.NS"
+
+    # Longest-first span tracking prevents 'hdfc bank' from double-matching 'hdfc'
+    res_banks = await analyzer._heuristic_fallback("Compare HDFC Bank vs ICICI Bank net interest margin", "IN")
+    assert res_banks.detected_tickers == ["HDFCBANK.NS", "ICICIBANK.NS"]
+
+    # Capped at 3 tickers max
+    res_four = await analyzer._heuristic_fallback(
+        "Compare Apple, Microsoft, Nvidia, and Amazon margins", "US"
+    )
+    assert res_four.detected_tickers == ["AAPL", "MSFT", "NVDA"]
+    assert len(res_four.detected_tickers) == 3
+
+
+@pytest.mark.asyncio
+async def test_heuristic_demerger_expansion_and_segment_scoping():
+    analyzer = QueryAnalyzer()
+
+    # Unqualified Tata Motors expands to both demerged entities
+    res_both = await analyzer._heuristic_fallback("Tata Motors Q3 financial performance", "IN")
+    assert res_both.detected_tickers == ["TMPV.NS", "TMCV.NS"]
+    assert res_both.detected_ticker == "TMPV.NS"
+
+    # Segment-qualified queries do not expand to the other entity
+    res_ev = await analyzer._heuristic_fallback("Tata Motors EV passenger vehicle sales growth", "IN")
+    assert res_ev.detected_tickers == ["TMPV.NS"]
+
+    res_cv = await analyzer._heuristic_fallback("Tata Motors commercial vehicle CV EBITDA margins", "IN")
+    assert res_cv.detected_tickers == ["TMCV.NS"]
+
+
+@pytest.mark.asyncio
+async def test_analyze_llm_resolves_multi_ticker_and_demergers():
+    class MultiTickerMockLLM:
+        def __init__(self, payload: QueryAnalysisResult):
+            self.payload = payload
+            self.last_prompt = ""
+
+        async def generate_structured(self, prompt, response_schema, system_prompt=None):
+            self.last_prompt = prompt
+            return self.payload
+
+    # 1. Multi-company names in detected_tickers get resolved via COMMON_TICKERS
+    llm_cmp = MultiTickerMockLLM(
+        QueryAnalysisResult(
+            is_financial=True,
+            company_name="TCS vs Infosys",
+            detected_tickers=["TCS", "Infosys"],
+            query_intent="comparison",
+            search_timelimit="y",
+            sub_queries=["q1", "q2", "q3"],
+        )
+    )
+    analyzer_cmp = QueryAnalyzer(llm_client=llm_cmp)
+    res_cmp = await analyzer_cmp.analyze("Compare TCS vs Infosys", "IN")
+    assert "detected_tickers" in llm_cmp.last_prompt
+    assert res_cmp.detected_tickers == ["TCS.NS", "INFY.NS"]
+    assert res_cmp.detected_ticker == "TCS.NS"
+
+    # 2. Demerger expansion when LLM returns company_name="Tata Motors" and no tickers
+    llm_demerger = MultiTickerMockLLM(
+        QueryAnalysisResult(
+            is_financial=True,
+            company_name="Tata Motors",
+            detected_tickers=[],
+            detected_ticker=None,
+            query_intent="fundamentals",
+            search_timelimit="y",
+            sub_queries=["q1", "q2", "q3"],
+        )
+    )
+    analyzer_dem = QueryAnalyzer(llm_client=llm_demerger)
+    res_dem = await analyzer_dem.analyze("Tata Motors balance sheet and debt", "IN")
+    assert res_dem.detected_tickers == ["TMPV.NS", "TMCV.NS"]
+    assert res_dem.detected_ticker == "TMPV.NS"
+
+    # 3. Capped at 3 even if LLM returns 4 tickers
+    llm_cap = MultiTickerMockLLM(
+        QueryAnalysisResult(
+            is_financial=True,
+            detected_tickers=["AAPL", "MSFT", "NVDA", "AMZN"],
+            query_intent="comparison",
+            search_timelimit="y",
+            sub_queries=["q1", "q2", "q3"],
+        )
+    )
+    res_cap = await QueryAnalyzer(llm_client=llm_cap).analyze("Compare US big tech", "US")
+    assert len(res_cap.detected_tickers) == 3

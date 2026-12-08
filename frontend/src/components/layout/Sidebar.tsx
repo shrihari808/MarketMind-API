@@ -20,6 +20,7 @@ import logoImg from '../../assets/logo.png';
 interface SidebarProps {
   activeView: string;
   onSelectView: (view: string) => void;
+  onPreloadView?: (view: string) => void;
   sessions: ChatSessionSummary[];
   activeSessionId?: string;
   onSelectSession: (sessionId: string) => void;
@@ -32,9 +33,10 @@ interface SidebarProps {
   onCloseMobile?: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({
+export const Sidebar: React.FC<SidebarProps> = React.memo(({
   activeView,
   onSelectView,
+  onPreloadView,
   sessions,
   activeSessionId,
   onSelectSession,
@@ -182,6 +184,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onSelectView(item.id);
                   if (isMobileOpen && onCloseMobile) onCloseMobile();
                 }}
+                onMouseEnter={() => onPreloadView?.(item.id)}
+                onFocus={() => onPreloadView?.(item.id)}
                 title={item.label}
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative w-full flex items-center ${
@@ -386,4 +390,4 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
     </>
   );
-};
+});

@@ -1,13 +1,8 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { Omnibar } from './components/omnibar/Omnibar';
 import { MarketDashboardView } from './components/dashboard/MarketDashboardView';
-import { FinancialChatView } from './components/chat/FinancialChatView';
-import { DocumentAnalyzerView } from './components/document/DocumentAnalyzerView';
-import { DeepResearchView } from './components/research/DeepResearchView';
-import { RedditSentimentView } from './components/sentiment/RedditSentimentView';
-import { StockInspectorView } from './components/stocks/StockInspectorView';
 
 import { useClientIdentity } from './hooks/useClientIdentity';
 import { useSSEStream } from './hooks/useSSEStream';
@@ -15,10 +10,57 @@ import { api } from './lib/api';
 import { ColdStartNotification } from './components/common/ColdStartNotification';
 import {
   MarketDashboardResponse,
+  MarketDataQuoteItem,
   ChatSessionSummary,
   ChatMessageItem,
   SourceCitation,
 } from './types/api';
+
+const loadFinancialChatView = () =>
+  import('./components/chat/FinancialChatView').then((m) => ({
+    default: m.FinancialChatView,
+  }));
+const loadDocumentAnalyzerView = () =>
+  import('./components/document/DocumentAnalyzerView').then((m) => ({
+    default: m.DocumentAnalyzerView,
+  }));
+const loadDeepResearchView = () =>
+  import('./components/research/DeepResearchView').then((m) => ({
+    default: m.DeepResearchView,
+  }));
+const loadRedditSentimentView = () =>
+  import('./components/sentiment/RedditSentimentView').then((m) => ({
+    default: m.RedditSentimentView,
+  }));
+const loadStockInspectorView = () =>
+  import('./components/stocks/StockInspectorView').then((m) => ({
+    default: m.StockInspectorView,
+  }));
+
+const FinancialChatView = React.lazy(loadFinancialChatView);
+const DocumentAnalyzerView = React.lazy(loadDocumentAnalyzerView);
+const DeepResearchView = React.lazy(loadDeepResearchView);
+const RedditSentimentView = React.lazy(loadRedditSentimentView);
+const StockInspectorView = React.lazy(loadStockInspectorView);
+
+const VIEW_PRELOADERS: Record<string, () => Promise<unknown>> = {
+  chat: loadFinancialChatView,
+  document: loadDocumentAnalyzerView,
+  research: loadDeepResearchView,
+  sentiment: loadRedditSentimentView,
+  stocks: loadStockInspectorView,
+};
+
+const ViewLoadingFallback: React.FC = () => (
+  <div className="max-w-5xl mx-auto w-full py-8 space-y-4 animate-pulse" aria-busy="true">
+    <div className="h-7 w-48 rounded-lg bg-white/[0.07]" />
+    <div className="h-4 w-72 rounded bg-white/[0.05]" />
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+      <div className="h-36 rounded-xl bg-terminal-panel border border-white/[0.08]" />
+      <div className="h-36 rounded-xl bg-terminal-panel border border-white/[0.08]" />
+    </div>
+  </div>
+);
 
 const CACHE_KEY_PREFIX = 'marketmind_dashboard_cache_';
 const CACHE_VERSION = 2;
@@ -47,7 +89,11 @@ function getCachedDashboard(c: 'IN' | 'US'): MarketDashboardResponse | null {
       typeof parsed.data === 'object' &&
       Array.isArray(parsed.data.indices)
     ) {
-      return parsed.data;
+      return {
+        ...parsed.data,
+        is_cached: true,
+        stale: false,
+      };
     }
     localStorage.removeItem(key);
   } catch {
@@ -112,6 +158,7 @@ export function App() {
     statusMessage,
     streamedText,
     sources: streamingSources,
+    marketData: streamingMarketData,
     error: streamingError,
     startStream,
     stopStreaming,
@@ -293,119 +340,182 @@ export function App() {
     setDashboardData(cached);
   };
 
+  const handleSelectCountryRef = useRef(handleSelectCountry);
+  useEffect(() => {
+    handleSelectCountryRef.current = handleSelectCountry;
+  });
+  const stableSelectCountry = useCallback((newCountry: 'IN' | 'US') => {
+    handleSelectCountryRef.current(newCountry);
+  }, []);
+
   // --- Handle Typed Prompt Submission from Omnibar ---
-  const handleSubmitPrompt = (promptText: string) => {
-    if (!promptText.trim()) return;
+  const handleSubmitPrompt = useCallback(
+    (promptText: string) => {
+      if (!promptText.trim()) return;
 
-    navigateToView('chat');
+      navigateToView('chat');
 
-    const userTurn: ChatMessageItem = {
-      role: 'user',
-      content: promptText,
-      created_at: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, userTurn]);
+      const userTurn: ChatMessageItem = {
+        role: 'user',
+        content: promptText,
+        created_at: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, userTurn]);
 
-    startStream({
-      endpoint: '/api/v2/rag/web',
-      body: {
-        query: promptText,
-        country,
-        session_id: activeSessionId,
-      },
-      onComplete: (fullText: string, finalSources: SourceCitation[]) => {
-        const assistantTurn: ChatMessageItem = {
-          role: 'assistant',
-          content: fullText,
-          sources: finalSources,
-          created_at: new Date().toISOString(),
-        };
-        setMessages((prev) => [...prev, assistantTurn]);
-        loadSessions();
-      },
-    });
-  };
+      startStream({
+        endpoint: '/api/v2/rag/web',
+        body: {
+          query: promptText,
+          country,
+          session_id: activeSessionId,
+        },
+        onComplete: (
+          fullText: string,
+          finalSources: SourceCitation[],
+          finalMarketData: MarketDataQuoteItem[]
+        ) => {
+          const assistantTurn: ChatMessageItem = {
+            role: 'assistant',
+            content: fullText,
+            sources: finalSources,
+            market_data: finalMarketData.length > 0 ? finalMarketData : undefined,
+            created_at: new Date().toISOString(),
+          };
+          setMessages((prev) => [...prev, assistantTurn]);
+          loadSessions();
+        },
+      });
+    },
+    [navigateToView, startStream, country, activeSessionId, loadSessions]
+  );
 
   // --- Handle Suggested Prompt Click (Spawns a fresh chat session) ---
-  const handleSuggestedPrompt = (promptText: string) => {
-    if (!promptText.trim()) return;
+  const handleSuggestedPrompt = useCallback(
+    (promptText: string) => {
+      if (!promptText.trim()) return;
 
-    if (isStreaming) stopStreaming();
+      if (isStreaming) stopStreaming();
 
-    const newId = `session-${Date.now()}`;
-    setActiveSessionId(newId);
-    navigateToView('chat');
+      const newId = `session-${Date.now()}`;
+      setActiveSessionId(newId);
+      navigateToView('chat');
 
-    const userTurn: ChatMessageItem = {
-      role: 'user',
-      content: promptText,
-      created_at: new Date().toISOString(),
-    };
-    setMessages([userTurn]);
+      const userTurn: ChatMessageItem = {
+        role: 'user',
+        content: promptText,
+        created_at: new Date().toISOString(),
+      };
+      setMessages([userTurn]);
 
-    startStream({
-      endpoint: '/api/v2/rag/web',
-      body: {
-        query: promptText,
-        country,
-        session_id: newId,
-      },
-      onComplete: (fullText: string, finalSources: SourceCitation[]) => {
-        const assistantTurn: ChatMessageItem = {
-          role: 'assistant',
-          content: fullText,
-          sources: finalSources,
-          created_at: new Date().toISOString(),
-        };
-        setMessages((prev) => [...prev, assistantTurn]);
-        loadSessions();
-      },
-    });
-  };
+      startStream({
+        endpoint: '/api/v2/rag/web',
+        body: {
+          query: promptText,
+          country,
+          session_id: newId,
+        },
+        onComplete: (
+          fullText: string,
+          finalSources: SourceCitation[],
+          finalMarketData: MarketDataQuoteItem[]
+        ) => {
+          const assistantTurn: ChatMessageItem = {
+            role: 'assistant',
+            content: fullText,
+            sources: finalSources,
+            market_data: finalMarketData.length > 0 ? finalMarketData : undefined,
+            created_at: new Date().toISOString(),
+          };
+          setMessages((prev) => [...prev, assistantTurn]);
+          loadSessions();
+        },
+      });
+    },
+    [isStreaming, stopStreaming, navigateToView, startStream, country, loadSessions]
+  );
 
   // --- Start Fresh Chat ---
-  const handleNewChat = () => {
+  const handleNewChat = useCallback(() => {
     if (isStreaming) stopStreaming();
     const newId = `session-${Date.now()}`;
     setActiveSessionId(newId);
     setMessages([]);
     navigateToView('chat', () => setOmnibarFocusTrigger((n) => n + 1));
-  };
+  }, [isStreaming, stopStreaming, navigateToView]);
 
   // --- Select Past Session ---
-  const handleSelectSession = async (sessionId: string) => {
-    if (isStreaming) stopStreaming();
-    setActiveSessionId(sessionId);
-    navigateToView('chat');
-    try {
-      const history = await api.getSessionMessages(sessionId, clientId);
-      setMessages(Array.isArray(history) ? history : (history as any)?.messages || []);
-    } catch (err) {
-      console.error('Failed to load session messages:', err);
-      setMessages([]);
-    }
-  };
+  const handleSelectSession = useCallback(
+    async (sessionId: string) => {
+      if (isStreaming) stopStreaming();
+      setActiveSessionId(sessionId);
+      navigateToView('chat');
+      try {
+        const history = await api.getSessionMessages(sessionId, clientId);
+        setMessages(Array.isArray(history) ? history : (history as any)?.messages || []);
+      } catch (err) {
+        console.error('Failed to load session messages:', err);
+        setMessages([]);
+      }
+    },
+    [isStreaming, stopStreaming, navigateToView, clientId]
+  );
 
   // --- Delete Session ---
-  const handleDeleteSession = async (sessionId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    try {
-      await api.deleteSession(sessionId, clientId);
-      setSessions((prev) => prev.filter((s) => s.session_id !== sessionId));
-      if (activeSessionId === sessionId) {
-        handleNewChat();
+  const handleDeleteSession = useCallback(
+    async (sessionId: string, e: React.MouseEvent) => {
+      e.stopPropagation();
+      try {
+        await api.deleteSession(sessionId, clientId);
+        setSessions((prev) => prev.filter((s) => s.session_id !== sessionId));
+        if (activeSessionId === sessionId) {
+          handleNewChat();
+        }
+      } catch (err) {
+        console.error('Failed to delete session:', err);
       }
-    } catch (err) {
-      console.error('Failed to delete session:', err);
-    }
-  };
+    },
+    [clientId, activeSessionId, handleNewChat]
+  );
 
   // --- Ticker Selection from Dashboard or Header Marquee ---
-  const handleSelectTicker = (ticker: string) => {
-    setInspectedTicker(ticker);
-    setTickerSelectionNonce((n) => n + 1);
-    navigateToView('stocks');
-  };
+  const handleSelectTicker = useCallback(
+    (ticker: string) => {
+      setInspectedTicker(ticker);
+      setTickerSelectionNonce((n) => n + 1);
+      navigateToView('stocks');
+    },
+    [navigateToView]
+  );
+
+  const preloadView = useCallback((view: string) => {
+    const loader = VIEW_PRELOADERS[view];
+    if (loader) {
+      void loader();
+    }
+  }, []);
+
+  const handleSelectView = useCallback(
+    (view: string) => {
+      navigateToView(view);
+    },
+    [navigateToView]
+  );
+
+  const handleToggleSidebarCollapse = useCallback(() => {
+    setIsSidebarCollapsed((prev) => !prev);
+  }, []);
+
+  const handleCloseMobileSidebar = useCallback(() => {
+    setIsMobileSidebarOpen(false);
+  }, []);
+
+  const handleToggleMobileSidebar = useCallback(() => {
+    setIsMobileSidebarOpen((prev) => !prev);
+  }, []);
+
+  const handleOpenQuickChat = useCallback(() => {
+    navigateToView('chat', () => setOmnibarFocusTrigger((n) => n + 1));
+  }, [navigateToView]);
 
   const showGlobalOmnibar = activeView === 'chat' || activeView === 'dashboard';
   const hideOmnibarSuggestions =
@@ -416,7 +526,8 @@ export function App() {
       {/* 1. Persistent Responsive Sidebar */}
       <Sidebar
         activeView={activeView}
-        onSelectView={(view) => navigateToView(view)}
+        onSelectView={handleSelectView}
+        onPreloadView={preloadView}
         sessions={sessions}
         activeSessionId={activeSessionId}
         onSelectSession={handleSelectSession}
@@ -424,9 +535,9 @@ export function App() {
         onDeleteSession={handleDeleteSession}
         clientId={clientId}
         isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
+        onToggleCollapse={handleToggleSidebarCollapse}
         isMobileOpen={isMobileSidebarOpen}
-        onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        onCloseMobile={handleCloseMobileSidebar}
       />
 
       {/* 2. Main Content Column */}
@@ -435,12 +546,10 @@ export function App() {
         <Header
           indices={dashboardData?.indices}
           country={country}
-          onSelectCountry={handleSelectCountry}
+          onSelectCountry={stableSelectCountry}
           onSelectTicker={handleSelectTicker}
-          onOpenQuickChat={() =>
-            navigateToView('chat', () => setOmnibarFocusTrigger((n) => n + 1))
-          }
-          onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
+          onOpenQuickChat={handleOpenQuickChat}
+          onToggleMobileSidebar={handleToggleMobileSidebar}
         />
 
         {/* Dismissible Cold Start Status Notification */}
@@ -465,42 +574,45 @@ export function App() {
             />
           )}
 
-          {activeView === 'chat' && (
-            <FinancialChatView
-              messages={messages}
-              isStreaming={isStreaming}
-              streamingText={streamedText}
-              streamingStatus={statusMessage}
-              streamingSources={streamingSources}
-              streamingError={streamingError}
-              onSuggestionClick={handleSuggestedPrompt}
-              suggestions={dashboardData?.prompt_suggestions}
-            />
-          )}
+          <Suspense fallback={<ViewLoadingFallback />}>
+            {activeView === 'chat' && (
+              <FinancialChatView
+                messages={messages}
+                isStreaming={isStreaming}
+                streamingText={streamedText}
+                streamingStatus={statusMessage}
+                streamingSources={streamingSources}
+                streamingMarketData={streamingMarketData}
+                streamingError={streamingError}
+                onSuggestionClick={handleSuggestedPrompt}
+                suggestions={dashboardData?.prompt_suggestions}
+              />
+            )}
 
-          {activeView === 'document' && <DocumentAnalyzerView clientId={clientId} />}
+            {activeView === 'document' && <DocumentAnalyzerView clientId={clientId} />}
 
-          {activeView === 'research' && (
-            <DeepResearchView
-              clientId={clientId}
-              country={country}
-              onSelectCountry={handleSelectCountry}
-            />
-          )}
+            {activeView === 'research' && (
+              <DeepResearchView
+                clientId={clientId}
+                country={country}
+                onSelectCountry={stableSelectCountry}
+              />
+            )}
 
-          {activeView === 'sentiment' && (
-            <RedditSentimentView clientId={clientId} country={country} />
-          )}
+            {activeView === 'sentiment' && (
+              <RedditSentimentView clientId={clientId} country={country} />
+            )}
 
-          {activeView === 'stocks' && (
-            <StockInspectorView
-              initialTicker={inspectedTicker}
-              selectionNonce={tickerSelectionNonce}
-              country={country}
-              onAskAboutStock={handleSubmitPrompt}
-              clientId={clientId}
-            />
-          )}
+            {activeView === 'stocks' && (
+              <StockInspectorView
+                initialTicker={inspectedTicker}
+                selectionNonce={tickerSelectionNonce}
+                country={country}
+                onAskAboutStock={handleSubmitPrompt}
+                clientId={clientId}
+              />
+            )}
+          </Suspense>
         </main>
 
         {/* 3. Scoped Omnibar (Chat & Dashboard only — no double input bars on tool views) */}

@@ -1,5 +1,5 @@
-import { useState, useCallback, useRef } from 'react';
-import { SourceCitation } from '../types/api';
+import { useState, useCallback, useRef, useEffect } from 'react';
+import { MarketDataQuoteItem, SourceCitation } from '../types/api';
 import { SSEStatusPayload, SSEErrorPayload } from '../types/sse';
 import { buildApiUrl } from '../lib/api';
 
@@ -9,6 +9,7 @@ export interface StreamState {
   statusMessage: string;
   streamedText: string;
   sources: SourceCitation[];
+  marketData: MarketDataQuoteItem[];
   error: string | null;
 }
 
@@ -19,18 +20,62 @@ export function useSSEStream(clientId: string) {
     statusMessage: '',
     streamedText: '',
     sources: [],
+    marketData: [],
     error: null,
   });
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const pendingTextRef = useRef<string>('');
+  const rafIdRef = useRef<number | null>(null);
+  const streamIdRef = useRef<number>(0);
+
+  const cancelScheduledRaf = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  }, []);
+
+  const scheduleTokenFlush = useCallback((streamId: number) => {
+    if (rafIdRef.current !== null) return;
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      if (streamIdRef.current !== streamId) return;
+      const latestText = pendingTextRef.current;
+      setStreamState((prev) => ({
+        ...prev,
+        streamedText: latestText,
+        statusMessage: '',
+      }));
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      streamIdRef.current += 1;
+      cancelScheduledRaf();
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
+  }, [cancelScheduledRaf]);
 
   const stopStreaming = useCallback(() => {
+    cancelScheduledRaf();
+    const flushedText = pendingTextRef.current;
+    setStreamState((prev) => ({
+      ...prev,
+      isStreaming: false,
+      streamedText: flushedText || prev.streamedText,
+      statusMessage: prev.isStreaming ? 'Request paused by user.' : prev.statusMessage,
+    }));
+    streamIdRef.current += 1;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
-    setStreamState((prev) => ({ ...prev, isStreaming: false }));
-  }, []);
+  }, [cancelScheduledRaf]);
 
   const startStream = useCallback(
     async ({
@@ -44,12 +89,20 @@ export function useSSEStream(clientId: string) {
       body: any;
       isFormData?: boolean;
       onToken?: (token: string, fullText: string) => void;
-      onComplete?: (fullText: string, sources: SourceCitation[]) => void;
+      onComplete?: (
+        fullText: string,
+        sources: SourceCitation[],
+        marketData: MarketDataQuoteItem[]
+      ) => void;
     }) => {
-      // Abort any previous stream
+      // Advance stream generation before aborting any prior stream so stale
+      // catch/finally blocks from superseded streams cannot clobber state.
+      const streamId = ++streamIdRef.current;
+      cancelScheduledRaf();
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
       }
+      pendingTextRef.current = '';
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -60,11 +113,13 @@ export function useSSEStream(clientId: string) {
         statusMessage: 'Connecting to MarketMind AI engine...',
         streamedText: '',
         sources: [],
+        marketData: [],
         error: null,
       });
 
       let accumulatedText = '';
       let accumulatedSources: SourceCitation[] = [];
+      let accumulatedMarketData: MarketDataQuoteItem[] = [];
 
       try {
         const headers: Record<string, string> = {
@@ -84,6 +139,8 @@ export function useSSEStream(clientId: string) {
           body: requestBody,
           signal: controller.signal,
         });
+
+        if (streamIdRef.current !== streamId) return;
 
         if (response.status === 429) {
           const retry = response.headers.get('Retry-After') || '60';
@@ -112,6 +169,14 @@ export function useSSEStream(clientId: string) {
 
         while (true) {
           const { done, value } = await reader.read();
+          if (streamIdRef.current !== streamId) {
+            try {
+              await reader.cancel();
+            } catch {
+              // ignore
+            }
+            return;
+          }
           if (done) break;
 
           buffer += decoder.decode(value, { stream: true });
@@ -119,6 +184,7 @@ export function useSSEStream(clientId: string) {
           buffer = lines.pop() || ''; // Keep trailing incomplete line in buffer
 
           for (const line of lines) {
+            if (streamIdRef.current !== streamId) return;
             const trimmed = line.trim();
             if (!trimmed) {
               currentEvent = 'message';
@@ -133,16 +199,14 @@ export function useSSEStream(clientId: string) {
 
               try {
                 const parsed = JSON.parse(rawData);
+                if (streamIdRef.current !== streamId) return;
 
                 // 1. Token chunk detection (by event or payload fields)
                 if (currentEvent === 'token' || parsed.token !== undefined || parsed.text !== undefined) {
                   const tokenStr = parsed.token ?? parsed.text ?? (typeof parsed === 'string' ? parsed : '');
                   accumulatedText += tokenStr;
-                  setStreamState((prev) => ({
-                    ...prev,
-                    streamedText: accumulatedText,
-                    statusMessage: '', // Clear status when tokens start arriving
-                  }));
+                  pendingTextRef.current = accumulatedText;
+                  scheduleTokenFlush(streamId);
                   if (onToken) onToken(tokenStr, accumulatedText);
                 }
                 // 2. Sources metadata detection
@@ -156,7 +220,22 @@ export function useSSEStream(clientId: string) {
                     }));
                   }
                 }
-                // 3. Status stepper detection
+                // 3. Market data snapshot detection
+                else if (currentEvent === 'market_data' || Array.isArray(parsed.quotes)) {
+                  const quotesList = Array.isArray(parsed.quotes)
+                    ? parsed.quotes
+                    : Array.isArray(parsed)
+                      ? parsed
+                      : [];
+                  if (quotesList.length > 0) {
+                    accumulatedMarketData = quotesList as MarketDataQuoteItem[];
+                    setStreamState((prev) => ({
+                      ...prev,
+                      marketData: accumulatedMarketData,
+                    }));
+                  }
+                }
+                // 4. Status stepper detection
                 else if (currentEvent === 'status' || parsed.step !== undefined) {
                   const statusPayload = parsed as SSEStatusPayload;
                   setStreamState((prev) => ({
@@ -165,16 +244,17 @@ export function useSSEStream(clientId: string) {
                     statusMessage: statusPayload.message || 'Processing query...',
                   }));
                 }
-                // 4. Complete event detection
+                // 5. Complete event detection
                 else if (currentEvent === 'complete' || parsed.tokens_used !== undefined) {
                   // Stream completed normally
                 }
-                // 5. Error event detection
+                // 6. Error event detection
                 else if (currentEvent === 'error' || parsed.error !== undefined) {
                   const errorPayload = parsed as SSEErrorPayload;
                   throw new Error(errorPayload.message || errorPayload.error || errorPayload.detail || 'Streaming error');
                 }
               } catch (e: any) {
+                if (streamIdRef.current !== streamId) return;
                 // If it's a re-thrown streaming error from above, bubble up
                 if (e.message && (currentEvent === 'error' || e.message.includes('Streaming error') || e.message.includes('Generation error'))) {
                   throw e;
@@ -182,11 +262,8 @@ export function useSSEStream(clientId: string) {
                 // If it's a JSON parse error on non-json plain text stream, treat as raw token
                 if (currentEvent === 'token' || currentEvent === 'message') {
                   accumulatedText += rawData;
-                  setStreamState((prev) => ({
-                    ...prev,
-                    streamedText: accumulatedText,
-                    statusMessage: '',
-                  }));
+                  pendingTextRef.current = accumulatedText;
+                  scheduleTokenFlush(streamId);
                   if (onToken) onToken(rawData, accumulatedText);
                 }
               }
@@ -194,21 +271,29 @@ export function useSSEStream(clientId: string) {
           }
         }
 
+        if (streamIdRef.current !== streamId) return;
+        cancelScheduledRaf();
+        pendingTextRef.current = accumulatedText;
         setStreamState((prev) => ({
           ...prev,
           isStreaming: false,
+          streamedText: accumulatedText,
           statusStep: 'complete',
           statusMessage: '',
         }));
 
         if (onComplete) {
-          onComplete(accumulatedText, accumulatedSources);
+          onComplete(accumulatedText, accumulatedSources, accumulatedMarketData);
         }
       } catch (err: any) {
+        if (streamIdRef.current !== streamId) return;
+        cancelScheduledRaf();
+        const flushedText = pendingTextRef.current;
         if (err.name === 'AbortError') {
           setStreamState((prev) => ({
             ...prev,
             isStreaming: false,
+            streamedText: flushedText || prev.streamedText,
             statusMessage: 'Request paused by user.',
           }));
         } else {
@@ -216,14 +301,17 @@ export function useSSEStream(clientId: string) {
           setStreamState((prev) => ({
             ...prev,
             isStreaming: false,
+            streamedText: flushedText || prev.streamedText,
             error: message,
           }));
         }
       } finally {
-        abortControllerRef.current = null;
+        if (streamIdRef.current === streamId && abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
       }
     },
-    [clientId]
+    [clientId, cancelScheduledRaf, scheduleTokenFlush]
   );
 
   return {

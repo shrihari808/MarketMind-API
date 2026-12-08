@@ -58,7 +58,9 @@ class LLMClient(ABC):
     async def get_embeddings(
         self,
         texts: List[str],
-        batch_size: Optional[int] = None
+        batch_size: Optional[int] = None,
+        task_type: Optional[str] = None,
+        title: Optional[str] = None,
     ) -> List[List[float]]:
-        """Generates semantic embedding vectors for a list of texts with optional batching."""
+        """Generates semantic embedding vectors for a list of texts with optional batching and task type."""
         pass

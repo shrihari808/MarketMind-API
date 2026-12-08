@@ -406,7 +406,7 @@ class MarketDashboardService:
             try:
                 snapshot, is_valid = await self._revalidate_with_status(country_code, force_refresh=True)
                 if is_valid:
-                    return {"enabled": True, "stale": False, "data": snapshot.model_dump()}
+                    return {"enabled": True, "stale": False, "is_cached": False, "data": snapshot.model_dump()}
                 logger.warning(
                     f"Force refresh for {country_code} produced incomplete/invalid snapshot; "
                     f"checking last-known-good DB cache."
@@ -421,14 +421,14 @@ class MarketDashboardService:
             if parsed is not None:
                 cached_data, _, has_valid_indices = parsed
                 if has_valid_indices:
-                    return {"enabled": True, "stale": True, "data": cached_data}
+                    return {"enabled": True, "stale": True, "is_cached": True, "data": cached_data}
 
             fallback_data = (
                 snapshot.model_dump()
                 if snapshot is not None
                 else MarketDashboardSnapshot(country=country_code).model_dump()
             )
-            return {"enabled": True, "stale": True, "data": fallback_data}
+            return {"enabled": True, "stale": True, "is_cached": False, "data": fallback_data}
 
         # Step 1: Query database cache
         cached_record = await self._load_cached_record(country_code)
@@ -442,7 +442,7 @@ class MarketDashboardService:
                     logger.debug(
                         f"Dashboard cache HIT (fresh, age: {record_age_seconds:.0f}s / TTL: {self.ttl_seconds:.0f}s)"
                     )
-                    return {"enabled": True, "stale": False, "data": cached_data}
+                    return {"enabled": True, "stale": False, "is_cached": True, "data": cached_data}
 
                 logger.info(
                     f"Dashboard cache STALE (age: {record_age_seconds:.0f}s > TTL: {self.ttl_seconds:.0f}s). "
@@ -451,7 +451,7 @@ class MarketDashboardService:
                 lock = self._get_country_lock(country_code)
                 if not lock.locked():
                     asyncio.create_task(self._safe_background_revalidate(country_code))
-                return {"enabled": True, "stale": True, "data": cached_data}
+                return {"enabled": True, "stale": True, "is_cached": True, "data": cached_data}
 
             logger.warning(
                 f"Dashboard cache for {country_code} contained zeroed index quotes. Forcing fresh regeneration..."
@@ -464,7 +464,7 @@ class MarketDashboardService:
         try:
             snapshot_miss, is_valid = await self._revalidate_with_status(country_code, force_refresh=False)
             if is_valid:
-                return {"enabled": True, "stale": False, "data": snapshot_miss.model_dump()}
+                return {"enabled": True, "stale": False, "is_cached": False, "data": snapshot_miss.model_dump()}
             logger.warning(
                 f"Live dashboard generation for {country_code} returned incomplete data; serving with stale=True."
             )
@@ -476,4 +476,4 @@ class MarketDashboardService:
             if snapshot_miss is not None
             else MarketDashboardSnapshot(country=country_code).model_dump()
         )
-        return {"enabled": True, "stale": True, "data": fallback_data}
+        return {"enabled": True, "stale": True, "is_cached": False, "data": fallback_data}

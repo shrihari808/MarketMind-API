@@ -309,10 +309,12 @@ class GeminiLLMClient(LLMClient):
     async def get_embeddings(
         self,
         texts: List[str],
-        batch_size: Optional[int] = None
+        batch_size: Optional[int] = None,
+        task_type: Optional[str] = None,
+        title: Optional[str] = None,
     ) -> List[List[float]]:
         """
-        Generates embeddings using Gemini text-embedding-004 with configurable batching.
+        Generates embeddings using Gemini embedding model with configurable batching and task type.
         """
         client = self._get_client()
         if not texts:
@@ -326,6 +328,13 @@ class GeminiLLMClient(LLMClient):
             f"[GeminiLLMClient] Generating embeddings for {total_texts} texts "
             f"across {total_batches} batch(es) (batch_size={effective_batch_size})."
         )
+
+        embed_cfg_kwargs: Dict[str, Any] = {"output_dimensionality": 768}
+        if task_type and task_type.strip():
+            embed_cfg_kwargs["task_type"] = task_type.strip()
+        if title and title.strip() and embed_cfg_kwargs.get("task_type") == "RETRIEVAL_DOCUMENT":
+            embed_cfg_kwargs["title"] = title.strip()[:256]
+        embed_config = types.EmbedContentConfig(**embed_cfg_kwargs)
 
         all_embeddings: List[List[float]] = []
 
@@ -341,7 +350,7 @@ class GeminiLLMClient(LLMClient):
                 response = await client.aio.models.embed_content(
                     model=model_to_use,
                     contents=batch,
-                    config=types.EmbedContentConfig(output_dimensionality=768)
+                    config=embed_config
                 )
             except Exception as e:
                 if model_to_use != "gemini-embedding-001":
@@ -349,7 +358,7 @@ class GeminiLLMClient(LLMClient):
                     response = await client.aio.models.embed_content(
                         model="gemini-embedding-001",
                         contents=batch,
-                        config=types.EmbedContentConfig(output_dimensionality=768)
+                        config=embed_config
                     )
                 else:
                     raise e

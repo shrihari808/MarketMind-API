@@ -160,7 +160,8 @@ export const api = {
       losers: mapMovers(snapshot?.top_losers || snapshot?.losers || []),
       market_summary: snapshot?.market_sentiment || snapshot?.market_summary || '',
       prompt_suggestions,
-      is_cached: !raw?.stale,
+      is_cached: Boolean(raw?.is_cached ?? false),
+      stale: Boolean(raw?.stale),
     };
   },
 

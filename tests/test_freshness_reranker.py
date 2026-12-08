@@ -300,3 +300,99 @@ async def test_hybrid_reranker_passes_query_intent():
         query_intent="financial_trend",
     )
     assert ranked_bm25[0].source.url == "https://a.com/1"
+
+
+# ---------------------------------------------------------------------------
+# Wave 2 Acceptance Tests: Domain Quality Priors & Asymmetric HybridReranker
+# ---------------------------------------------------------------------------
+
+
+def test_pre_filter_citations_domain_priors_and_anti_promo():
+    reranker = FreshnessReranker(half_life_days=7.0)
+    now = datetime.now(timezone.utc)
+
+    citations = [
+        SourceCitation(
+            id=1,
+            title="Tata Motors EV Price On Road Features Mileage",
+            url="https://www.carwale.com/tata-cars/nexon-ev/",
+            snippet="Tata Motors financial performance revenue profit share price dealership offers",
+            domain="carwale.com",
+            publication_date=now.isoformat(),
+        ),
+        SourceCitation(
+            id=2,
+            title="Tata Motors Car Review Specs Booking",
+            url="https://www.cardekho.com/cars/Tata",
+            snippet="Tata Motors financial performance revenue profit share price showroom",
+            domain="cardekho.com",
+            publication_date=now.isoformat(),
+        ),
+        SourceCitation(
+            id=3,
+            title="Tata Motors Share Price Revenue Profit Screener",
+            url="https://www.screener.in/company/TATAMOTORS/",
+            snippet="Tata Motors financial performance revenue profit operating margin ROCE",
+            domain="screener.in",
+            publication_date=(now - timedelta(days=5)).isoformat(),
+        ),
+        SourceCitation(
+            id=4,
+            title="Tata Motors Q3 Earnings Moneycontrol",
+            url="https://www.moneycontrol.com/india/stockpricequote/auto/tatamotors/TM03",
+            snippet="Tata Motors financial performance revenue profit share price results",
+            domain="moneycontrol.com",
+            publication_date=(now - timedelta(days=2)).isoformat(),
+        ),
+    ]
+
+    filtered = reranker.pre_filter_citations(
+        query="Tata Motors financial performance revenue profit",
+        citations=citations,
+        top_k=2,
+        query_intent="fundamentals",
+    )
+    assert len(filtered) == 2
+    urls = [c.url for c in filtered]
+    assert "https://www.screener.in/company/TATAMOTORS/" in urls
+    assert "https://www.moneycontrol.com/india/stockpricequote/auto/tatamotors/TM03" in urls
+
+    # Fast-path preserved when len(citations) <= top_k
+    assert reranker.pre_filter_citations("any", citations, top_k=4, query_intent="fundamentals") == citations
+
+
+@pytest.mark.asyncio
+async def test_hybrid_reranker_asymmetric_task_type_dispatch():
+    from app.services.reranker import HybridReranker
+
+    now = datetime.now(timezone.utc)
+    c1 = SourceCitation(id=1, title="Source A", url="https://reuters.com/a", publication_date=now.isoformat())
+    c2 = SourceCitation(id=2, title="Source B", url="https://livemint.com/b", publication_date=now.isoformat())
+    passages = [
+        PassageChunk(text="Company operating margin expanded by 120 bps.", source=c1),
+        PassageChunk(text="Retail sales remained stable across domestic markets.", source=c2),
+    ]
+
+    class AsymmetricEmbedLLM:
+        def __init__(self):
+            self.calls = []
+
+        async def get_embeddings(self, texts, batch_size=None, task_type=None, title=None):
+            self.calls.append((list(texts), task_type))
+            if task_type == "RETRIEVAL_QUERY":
+                return [[1.0, 0.0]]
+            return [[0.98, 0.02], [0.1, 0.9]]
+
+    llm = AsymmetricEmbedLLM()
+    hybrid = HybridReranker(llm_client=llm, alpha=0.4)
+    ranked = await hybrid.rerank(
+        query="operating margin expansion",
+        passages=passages,
+        top_k=2,
+        query_intent="fundamentals",
+    )
+
+    assert len(ranked) == 2
+    assert ranked[0].source.url == "https://reuters.com/a"
+    task_types = {tt for _, tt in llm.calls}
+    assert task_types == {"RETRIEVAL_QUERY", "RETRIEVAL_DOCUMENT"}

@@ -6,7 +6,7 @@ detects stock tickers, resolves exchange symbols, and reformulates follow-up que
 
 import re
 from datetime import datetime, timezone
-from typing import List, Optional, Dict
+from typing import List, Optional, Dict, Tuple
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.domain.interfaces.llm import LLMClient
@@ -149,23 +149,70 @@ class QueryAnalyzer:
             for sig in self.NON_FINANCIAL_SIGNALS
         )
 
-        # Check ticker dictionary with word boundaries
-        detected_ticker = None
-        company_name = None
+        # Check ticker dictionary longest-first with word boundaries & span tracking
         common_tickers = getattr(self.market, "COMMON_TICKERS", {})
-        for name, ticker in common_tickers.items():
-            if re.search(rf"\b{re.escape(name)}\b", query_lower):
-                detected_ticker = ticker
-                company_name = name.title()
+        demerger_tickers = getattr(self.market, "DEMERGER_TICKERS", YFinanceMarketClient.DEMERGER_TICKERS)
+        sorted_common = sorted(common_tickers.items(), key=lambda kv: len(kv[0]), reverse=True)
+
+        matched_spans: List[Tuple[int, int]] = []
+        matched_entries: List[Tuple[int, str, str]] = []  # (start_pos, name, ticker)
+        for name, ticker in sorted_common:
+            for match in re.finditer(rf"\b{re.escape(name)}\b", query_lower):
+                start, end = match.span()
+                if any(not (end <= s or start >= e) for s, e in matched_spans):
+                    continue
+                matched_spans.append((start, end))
+                matched_entries.append((start, name, ticker))
                 logger.debug(f"[QueryAnalyzer] Matched known company: '{name}' -> ticker: '{ticker}'")
                 break
 
+        matched_entries.sort(key=lambda item: item[0])
+
+        has_cv_only = bool(re.search(r"\b(?:commercial\s+vehicles?|cv)\b", query_lower)) and not bool(
+            re.search(r"\b(?:passenger|ev)\b", query_lower)
+        )
+        has_pv_only = bool(re.search(r"\b(?:passenger|ev)\b", query_lower)) and not bool(
+            re.search(r"\b(?:commercial\s+vehicles?|cv)\b", query_lower)
+        )
+
+        detected_tickers: List[str] = []
+        seen_tickers = set()
+        matched_names: List[str] = []
+        for _, name, ticker in matched_entries:
+            if name not in matched_names:
+                matched_names.append(name)
+            if name in demerger_tickers:
+                if has_cv_only and "TMCV.NS" in demerger_tickers[name]:
+                    candidates = ["TMCV.NS"]
+                elif has_pv_only:
+                    candidates = [ticker]
+                else:
+                    candidates = list(demerger_tickers[name])
+            else:
+                candidates = [ticker]
+            for cand in candidates:
+                if cand and cand not in seen_tickers:
+                    seen_tickers.add(cand)
+                    detected_tickers.append(cand)
+                if len(detected_tickers) >= 3:
+                    break
+            if len(detected_tickers) >= 3:
+                break
+
+        detected_ticker = detected_tickers[0] if detected_tickers else None
+        company_name = (
+            matched_names[0].title()
+            if len(matched_names) == 1
+            else (" vs ".join(n.title() for n in matched_names) if matched_names else None)
+        )
+
         if has_non_fin_signal and not has_fin_keyword:
             is_financial = False
+            detected_tickers = []
             detected_ticker = None
             company_name = None
         else:
-            is_financial = has_fin_keyword or bool(detected_ticker)
+            is_financial = has_fin_keyword or bool(detected_tickers)
 
         # Check if numerical data is requested
         numerical_triggers = {"price", "pe", "ratio", "valuation", "target", "high", "low", "market cap", "revenue", "eps"}
@@ -253,7 +300,7 @@ class QueryAnalyzer:
 
         logger.info(
             f"[QueryAnalyzer] Heuristic fallback complete: is_financial={is_financial}, "
-            f"detected_ticker={detected_ticker}, requires_market_data={requires_market_data}, "
+            f"detected_tickers={detected_tickers}, requires_market_data={requires_market_data}, "
             f"query_intent={query_intent}, search_timelimit={search_timelimit}"
         )
 
@@ -261,6 +308,7 @@ class QueryAnalyzer:
             is_financial=is_financial,
             financial_reason="Heuristic evaluation based on financial vocabulary and ticker matching." if is_financial else "Query does not appear related to financial markets or stocks.",
             detected_ticker=detected_ticker,
+            detected_tickers=detected_tickers,
             company_name=company_name,
             requires_market_data=requires_market_data,
             query_intent=query_intent,
@@ -308,24 +356,25 @@ Recent Conversation History (if any):
 Tasks:
 1. is_financial: true if the query asks about stocks, companies, business, economy, crypto, or investing; false otherwise.
 2. financial_reason: short explanation of classification.
-3. company_name: Name of the company mentioned, if any (e.g. "Tata Motors", "Nvidia", "State Bank of India").
-4. requires_market_data: true if user is asking for real-time stock price, P/E ratio, market cap, live quotes, or financial performance/trends.
-5. query_intent: Classify the query into exactly one of:
+3. company_name: Name(s) of the company or companies mentioned, if any (e.g. "Tata Motors", "TCS vs Infosys", "Nvidia", "State Bank of India").
+4. detected_tickers: List of up to 3 resolved stock tickers or company names for single, demerged, or comparative queries (e.g. ["TCS.NS", "INFY.NS"] for "TCS vs Infosys", ["TMPV.NS", "TMCV.NS"] for demerged Tata Motors). Leave empty if no specific company is mentioned.
+5. requires_market_data: true if user is asking for real-time stock price, P/E ratio, market cap, live quotes, or financial performance/trends.
+6. query_intent: Classify the query into exactly one of:
    - "breaking_news": sudden price moves today/this week, breaking announcements, just-released news/events.
    - "financial_trend": multi-year or multi-quarter revenue/profit trajectory, stock price performance over 1Y/2Y/5Y, growth trends.
    - "fundamentals": valuation (P/E, P/B, EV/EBITDA), balance sheet, debt, ROE/ROCE, margins, cash flow, dividends, annual reports/filings.
    - "comparison": comparing two or more companies, peers, or sectors ("vs", "compare").
    - "macro": central banks (Fed, RBI), inflation, CPI, GDP, interest rates, tariffs, yield curve, macro policy.
    - "general_finance": general business/company overview or market questions not fitting the above.
-6. search_timelimit: Choose the optimal search freshness horizon ("d" | "w" | "m" | "y" | "all"):
+7. search_timelimit: Choose the optimal search freshness horizon ("d" | "w" | "m" | "y" | "all"):
    - "d" for breaking news happening today; "w" for news from this week.
    - "m" for macro or general_finance queries.
    - "y" (or "all" for multi-year deep history) for financial_trend, fundamentals, or comparison.
-7. sub_queries: Generate exactly 3 targeted sub-queries in this exact slot order:
+8. sub_queries: Generate exactly 3 targeted sub-queries in this exact slot order:
    - [0] Recency query: latest breaking news/recent developments or most recent quarter updates.
    - [1] Analytical query: for financial_trend/fundamentals/comparison, target multi-year financial trajectory, quarterly earnings growth, or valuation comparison; otherwise expert opinions, market impact, analyst ratings.
    - [2] Factual query: for financial_trend/fundamentals/comparison, target core business fundamentals, revenue/margin history, balance sheet, or stock performance; otherwise core business details, fundamentals, balance sheet.
-8. reformulated_query: If query was a follow-up (e.g. "what about its debt?"), reformulate into a standalone query. If already standalone, keep original.
+9. reformulated_query: If query was a follow-up (e.g. "what about its debt?"), reformulate into a standalone query. If already standalone, keep original.
 """
 
         try:
@@ -337,28 +386,92 @@ Tasks:
 
             logger.info(
                 f"[QueryAnalyzer] Structured analysis result: is_financial={result.is_financial}, "
-                f"company='{result.company_name}', detected_ticker='{result.detected_ticker}', "
+                f"company='{result.company_name}', detected_tickers={result.detected_tickers}, "
                 f"requires_market_data={result.requires_market_data}, "
                 f"query_intent={result.query_intent}, search_timelimit={result.search_timelimit}"
             )
 
-            # Resolve ticker symbol via MarketDataClient if company is detected
-            if result.company_name or result.detected_ticker:
+            # Resolve all detected tickers/companies via MarketDataClient (up to 3)
+            raw_entries: List[str] = []
+            if result.detected_tickers:
+                raw_entries = [t.strip() for t in result.detected_tickers if t and t.strip()]
+            elif result.detected_ticker or result.company_name:
+                raw_entries = [(result.detected_ticker or result.company_name or "").strip()]
+
+            if result.is_financial and raw_entries:
                 common_tickers = getattr(self.market, "COMMON_TICKERS", {})
-                company_key = (result.company_name or "").strip().lower()
-                if company_key and company_key in common_tickers:
-                    resolved_ticker = common_tickers[company_key]
-                    logger.info(
-                        f"[QueryAnalyzer] Resolved ticker via canonical map: "
-                        f"'{result.company_name}' -> '{resolved_ticker}'"
-                    )
-                    result.detected_ticker = resolved_ticker
-                else:
-                    search_term = result.detected_ticker or result.company_name
-                    resolved_ticker = await self.market.resolve_ticker(search_term)
-                    if resolved_ticker:
-                        logger.info(f"[QueryAnalyzer] Resolved ticker symbol: '{search_term}' -> '{resolved_ticker}'")
-                        result.detected_ticker = resolved_ticker
+                demerger_tickers = getattr(self.market, "DEMERGER_TICKERS", YFinanceMarketClient.DEMERGER_TICKERS)
+                ticker_aliases = getattr(self.market, "TICKER_ALIASES", YFinanceMarketClient.TICKER_ALIASES)
+                query_lower = query.lower()
+                has_cv_only = bool(re.search(r"\b(?:commercial\s+vehicles?|cv)\b", query_lower)) and not bool(
+                    re.search(r"\b(?:passenger|ev)\b", query_lower)
+                )
+                has_pv_only = bool(re.search(r"\b(?:passenger|ev)\b", query_lower)) and not bool(
+                    re.search(r"\b(?:commercial\s+vehicles?|cv)\b", query_lower)
+                )
+
+                resolved_list: List[str] = []
+                seen_resolved = set()
+
+                def _narrow_demerged_symbol(sym: str) -> str:
+                    upper = sym.strip().upper()
+                    upper = ticker_aliases.get(upper, upper)
+                    for group in demerger_tickers.values():
+                        group_upper = [g.upper() for g in group]
+                        if upper in group_upper:
+                            if has_cv_only and "TMCV.NS" in group_upper:
+                                return "TMCV.NS"
+                            if has_pv_only:
+                                return group[0]
+                    return sym
+
+                def _add_resolved(sym: Optional[str]) -> None:
+                    if not sym:
+                        return
+                    clean = _narrow_demerged_symbol(sym.strip())
+                    if clean and clean not in seen_resolved and len(resolved_list) < 3:
+                        seen_resolved.add(clean)
+                        resolved_list.append(clean)
+
+                for entry in raw_entries:
+                    if len(resolved_list) >= 3:
+                        break
+                    entry_key = entry.lower()
+                    if entry_key in demerger_tickers:
+                        if has_cv_only and "TMCV.NS" in demerger_tickers[entry_key]:
+                            _add_resolved("TMCV.NS")
+                        elif has_pv_only:
+                            _add_resolved(common_tickers.get(entry_key, demerger_tickers[entry_key][0]))
+                        else:
+                            for dt in demerger_tickers[entry_key]:
+                                _add_resolved(dt)
+                    elif entry_key in common_tickers:
+                        resolved_ticker = common_tickers[entry_key]
+                        logger.info(
+                            f"[QueryAnalyzer] Resolved ticker via canonical map: "
+                            f"'{entry}' -> '{resolved_ticker}'"
+                        )
+                        _add_resolved(resolved_ticker)
+                    else:
+                        entry_upper = entry.strip().upper()
+                        if entry_upper in ticker_aliases:
+                            resolved_ticker = ticker_aliases[entry_upper]
+                            logger.info(
+                                f"[QueryAnalyzer] Normalized legacy ticker alias: "
+                                f"'{entry}' -> '{resolved_ticker}'"
+                            )
+                            _add_resolved(resolved_ticker)
+                        else:
+                            resolved_ticker = await self.market.resolve_ticker(entry)
+                            if resolved_ticker:
+                                logger.info(f"[QueryAnalyzer] Resolved ticker symbol: '{entry}' -> '{resolved_ticker}'")
+                                _add_resolved(resolved_ticker)
+                            elif entry.isupper() or "." in entry:
+                                _add_resolved(entry)
+
+                if resolved_list:
+                    result.detected_tickers = resolved_list[:3]
+                    result.detected_ticker = result.detected_tickers[0]
 
             # If user query is clearly not financial, provide clear reason
             if not result.is_financial:
@@ -374,9 +487,10 @@ Tasks:
         except Exception as e:
             logger.warning(f"[QueryAnalyzer] LLM query analysis failed ({e}). Falling back to heuristic analyzer.")
             fallback = await self._heuristic_fallback(query, country, chat_history)
-            if fallback.is_financial and fallback.company_name and not fallback.detected_ticker:
+            if fallback.is_financial and fallback.company_name and not fallback.detected_tickers:
                 resolved = await self.market.resolve_ticker(fallback.company_name)
                 if resolved:
                     logger.info(f"[QueryAnalyzer] Resolved ticker from fallback: '{fallback.company_name}' -> '{resolved}'")
                     fallback.detected_ticker = resolved
+                    fallback.detected_tickers = [resolved]
             return fallback

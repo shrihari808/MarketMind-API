@@ -3,13 +3,15 @@ Unit tests for GeminiLLMClient model compatibility (Gemini 4 Hydrogen & Gemini 3
 thinking_level resolution/clamping, timeout configuration, and QueryAnalyzer model pinning.
 """
 
+import asyncio
 from typing import AsyncIterator, List, Optional, Type, TypeVar
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from pydantic import BaseModel
 import pytest
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.domain.interfaces.llm import LLMClient
+from app.domain.schemas.rag import QueryAnalysisResult, RAGStageTimings, SSEMessage
 from app.infrastructure.llm.gemini import GeminiLLMClient
 from app.services.query_analyzer import QueryAnalyzer
 from app.services.web_rag import WebRAGService
@@ -169,3 +171,109 @@ def test_query_analyzer_stays_pinned_to_flash_lite_when_primary_is_hydrogen(monk
         assert web_rag_stubbed.query_analyzer.llm is stub
     finally:
         get_settings.cache_clear()
+
+
+def test_wave2_settings_defaults():
+    cfg = Settings(_env_file=None)
+    assert cfg.SEMANTIC_CACHE_SIMILARITY_THRESHOLD == 0.90
+    assert cfg.SEMANTIC_CACHE_MIN_DOMAINS == 3
+    assert cfg.CRAG_MIN_UNIQUE_SOURCES == 2
+    assert cfg.CRAG_SCORE_FLOOR == 0.25
+
+
+def test_get_embeddings_passes_task_type_and_title_to_embed_config(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-123")
+    get_settings.cache_clear()
+
+    try:
+        fake_emb = MagicMock()
+        fake_emb.values = [0.1, 0.2, 0.3]
+        fake_resp = MagicMock()
+        fake_resp.embeddings = [fake_emb]
+
+        mock_embed_content = AsyncMock(return_value=fake_resp)
+        mock_sdk_client = MagicMock()
+        mock_sdk_client.aio.models.embed_content = mock_embed_content
+
+        with patch("app.infrastructure.llm.gemini.genai.Client", return_value=mock_sdk_client):
+            client = GeminiLLMClient()
+
+            # 1. RETRIEVAL_DOCUMENT includes task_type and truncated title
+            long_title = "A" * 300
+            vecs_doc = asyncio.run(
+                client.get_embeddings(
+                    ["Revenue grew 18% YoY."],
+                    task_type="RETRIEVAL_DOCUMENT",
+                    title=f"  {long_title}  ",
+                )
+            )
+            assert vecs_doc == [[0.1, 0.2, 0.3]]
+            cfg_doc = mock_embed_content.call_args.kwargs["config"]
+            assert cfg_doc.output_dimensionality == 768
+            assert cfg_doc.task_type == "RETRIEVAL_DOCUMENT"
+            assert cfg_doc.title == "A" * 256
+
+            # 2. RETRIEVAL_QUERY omits title even if provided
+            mock_embed_content.reset_mock()
+            vecs_query = asyncio.run(
+                client.get_embeddings(
+                    ["What is the Q3 revenue?"],
+                    task_type="RETRIEVAL_QUERY",
+                    title="Should Be Ignored",
+                )
+            )
+            assert vecs_query == [[0.1, 0.2, 0.3]]
+            cfg_query = mock_embed_content.call_args.kwargs["config"]
+            assert cfg_query.output_dimensionality == 768
+            assert cfg_query.task_type == "RETRIEVAL_QUERY"
+            assert cfg_query.title is None
+
+            # 3. Fallback model path preserves EmbedContentConfig with task_type and title
+            mock_embed_content.reset_mock()
+            mock_embed_content.side_effect = [RuntimeError("model unavailable"), fake_resp]
+            client.embedding_model_name = "custom-embedding-preview"
+            vecs_fb = asyncio.run(
+                client.get_embeddings(
+                    ["Annual filing text"],
+                    task_type="RETRIEVAL_DOCUMENT",
+                    title="Annual Report FY25",
+                )
+            )
+            assert vecs_fb == [[0.1, 0.2, 0.3]]
+            assert mock_embed_content.call_count == 2
+            fallback_kwargs = mock_embed_content.call_args_list[1].kwargs
+            assert fallback_kwargs["model"] == "gemini-embedding-001"
+            assert fallback_kwargs["config"].task_type == "RETRIEVAL_DOCUMENT"
+            assert fallback_kwargs["config"].title == "Annual Report FY25"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_query_analysis_result_ticker_sync_and_cap():
+    # Single detected_ticker populates detected_tickers
+    single = QueryAnalysisResult(detected_ticker=" RELIANCE.NS ")
+    assert single.detected_ticker == "RELIANCE.NS"
+    assert single.detected_tickers == ["RELIANCE.NS"]
+
+    # detected_tickers populates detected_ticker, deduplicates, and caps at 3
+    multi = QueryAnalysisResult(
+        detected_tickers=[" TCS.NS ", "INFY.NS", "TCS.NS", "WIPRO.NS", "HCLTECH.NS"]
+    )
+    assert multi.detected_tickers == ["TCS.NS", "INFY.NS", "WIPRO.NS"]
+    assert multi.detected_ticker == "TCS.NS"
+
+    # Empty defaults remain empty
+    empty = QueryAnalysisResult()
+    assert empty.detected_ticker is None
+    assert empty.detected_tickers == []
+
+
+def test_rag_schemas_wave2_additions():
+    msg = SSEMessage(event="market_data", data={"quotes": [{"ticker": "TMPV.NS"}]})
+    assert msg.event == "market_data"
+    assert "event: market_data\n" in msg.to_sse()
+
+    timings = RAGStageTimings()
+    assert timings.crag_triggered is False
+    assert timings.crag_ms == 0.0
+    assert timings.vault_passages_count == 0

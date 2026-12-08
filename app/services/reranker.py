@@ -4,6 +4,8 @@ Provides pure-Python BM25Okapi scoring with domain diversification, plus an opti
 hybrid semantic booster using Gemini embeddings without loading local neural models.
 """
 
+import asyncio
+import inspect
 import math
 import re
 from datetime import datetime, timedelta, timezone
@@ -152,6 +154,27 @@ class FreshnessReranker(BM25Reranker):
         "surge", "drop", "update", "2026", "this week", "this month",
     }
 
+    AUTHORITATIVE_FINANCIAL_DOMAINS = {
+        "screener.in",
+        "moneycontrol.com",
+        "livemint.com",
+        "economictimes.indiatimes.com",
+        "reuters.com",
+        "cnbc.com",
+        "trendlyne.com",
+        "bseindia.com",
+        "nseindia.com",
+        "sec.gov",
+    }
+
+    PROMO_DOMAINS = {
+        "carwale.com",
+        "cardekho.com",
+        "zigwheels.com",
+        "autocarindia.com",
+    }
+    _PROMO_STEMS = ("carwale", "cardekho", "zigwheels", "autocarindia")
+
     def __init__(
         self,
         k1: float = 1.5,
@@ -249,6 +272,38 @@ class FreshnessReranker(BM25Reranker):
         age_days = max(0.0, (now - dt).total_seconds() / 86400.0)
         return 1.0 / (1.0 + (age_days / self.half_life_days))
 
+    @classmethod
+    def _domain_quality_multiplier(cls, domain: str, query_intent: Optional[str]) -> float:
+        """Applies bounded domain priors boosting authoritative financial portals and down-ranking promo sites."""
+        clean_domain = (domain or "").strip().lower()
+        if clean_domain.startswith("www."):
+            clean_domain = clean_domain[4:]
+
+        is_auth = any(
+            clean_domain == auth or clean_domain.endswith(f".{auth}")
+            for auth in cls.AUTHORITATIVE_FINANCIAL_DOMAINS
+        )
+        is_promo = any(
+            clean_domain == promo or clean_domain.endswith(f".{promo}")
+            for promo in cls.PROMO_DOMAINS
+        ) or any(stem in clean_domain for stem in cls._PROMO_STEMS)
+
+        if query_intent in ("financial_trend", "fundamentals", "comparison", "macro", "general_finance") or query_intent is None:
+            if is_auth:
+                return 1.25
+            if is_promo:
+                return 0.70
+            return 1.0
+
+        if query_intent == "breaking_news":
+            if is_auth:
+                return 1.10
+            if is_promo:
+                return 0.75
+            return 1.0
+
+        return 1.0
+
     def pre_filter_citations(
         self,
         query: str,
@@ -258,7 +313,8 @@ class FreshnessReranker(BM25Reranker):
     ) -> List[SourceCitation]:
         """
         Pre-filters search citations down to top_k URLs to scrape
-        using Snippet BM25 relevance blended with bounded intent-aware freshness boost.
+        using Snippet BM25 relevance blended with bounded intent-aware freshness boost
+        and financial domain quality priors.
         """
         if len(citations) <= top_k:
             return citations
@@ -285,7 +341,9 @@ class FreshnessReranker(BM25Reranker):
         for p in bm25_scored:
             norm_bm25 = p.score / max_bm25
             freshness = self.calculate_freshness(p.source.publication_date)
-            combined = norm_bm25 * (floor + (1.0 - floor) * freshness)
+            domain = p.source.domain or self.extract_domain(p.source.url)
+            domain_mult = self._domain_quality_multiplier(domain, query_intent)
+            combined = norm_bm25 * (floor + (1.0 - floor) * freshness) * domain_mult
             scored.append((combined, p.source))
 
         scored.sort(key=lambda x: x[0], reverse=True)
@@ -416,17 +474,36 @@ class HybridReranker:
             return candidate_pool[:top_k]
 
         try:
-            # Step 2: Fetch embeddings via API
-            texts_to_embed = [query] + [p.text[:500] for p in candidate_pool]
+            # Step 2: Fetch embeddings via API (asymmetric task_type when supported)
+            passage_texts = [p.text[:500] for p in candidate_pool]
             logger.debug(f"[HybridReranker] Requesting embeddings for query + {len(candidate_pool)} candidate passages...")
-            embeddings = await self.llm_client.get_embeddings(texts_to_embed)
 
-            if not embeddings or len(embeddings) < len(texts_to_embed):
-                logger.warning("[HybridReranker] Embeddings incomplete. Falling back to BM25 ranking.")
-                return candidate_pool[:top_k]
+            sig = inspect.signature(self.llm_client.get_embeddings)
+            supports_task_type = (
+                "task_type" in sig.parameters
+                or any(param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values())
+            )
 
-            query_emb = embeddings[0]
-            passage_embs = embeddings[1:]
+            if supports_task_type:
+                q_embs, p_embs = await asyncio.gather(
+                    self.llm_client.get_embeddings([query], task_type="RETRIEVAL_QUERY"),
+                    self.llm_client.get_embeddings(passage_texts, task_type="RETRIEVAL_DOCUMENT"),
+                )
+                if not q_embs or not p_embs or len(p_embs) < len(passage_texts):
+                    logger.warning("[HybridReranker] Asymmetric embeddings incomplete. Falling back to BM25 ranking.")
+                    return candidate_pool[:top_k]
+                query_emb = q_embs[0]
+                passage_embs = p_embs
+            else:
+                texts_to_embed = [query] + passage_texts
+                embeddings = await self.llm_client.get_embeddings(texts_to_embed)
+
+                if not embeddings or len(embeddings) < len(texts_to_embed):
+                    logger.warning("[HybridReranker] Embeddings incomplete. Falling back to BM25 ranking.")
+                    return candidate_pool[:top_k]
+
+                query_emb = embeddings[0]
+                passage_embs = embeddings[1:]
 
             # Normalize BM25 scores between 0 and 1
             max_bm25 = max([p.score for p in candidate_pool] or [1.0])

@@ -141,7 +141,19 @@ class Settings(BaseSettings):
     LANCEDB_URI: str = Field(default="./data/lancedb", description="Local directory path for LanceDB vector storage")
     SEMANTIC_CACHE_ENABLED: bool = Field(default=True, description="Enable semantic caching for web news RAG")
     SEMANTIC_CACHE_TTL_HOURS: float = Field(default=24.0, description="Semantic cache expiration in hours")
-    SEMANTIC_CACHE_SIMILARITY_THRESHOLD: float = Field(default=0.80, description="Minimum cosine similarity for cache hit (0.0 to 1.0)")
+    SEMANTIC_CACHE_SIMILARITY_THRESHOLD: float = Field(default=0.90, description="Minimum cosine similarity for cache hit (0.0 to 1.0)")
+    SEMANTIC_CACHE_MIN_DOMAINS: int = Field(
+        default=3,
+        description="Minimum unique domains required in selected passages before writing to semantic cache"
+    )
+    CRAG_MIN_UNIQUE_SOURCES: int = Field(
+        default=2,
+        description="Minimum unique surviving sources before CRAG triggers corrective search"
+    )
+    CRAG_SCORE_FLOOR: float = Field(
+        default=0.25,
+        description="Minimum top reranker score before CRAG triggers corrective search"
+    )
 
     # Market Dashboard Configuration
     DASHBOARD_ENABLED: bool = Field(default=True, description="Enable or disable market dashboard services")
