@@ -26,9 +26,13 @@ export interface SSECompletePayload {
   latency?: number;
   duration_seconds?: number;
   session_id?: string;
+  cache_id?: string | null;
+  cached?: boolean;
+  filename?: string;
 }
 
 export interface SSEErrorPayload {
+  code?: string;
   message?: string;
   error?: string;
   detail?: string;

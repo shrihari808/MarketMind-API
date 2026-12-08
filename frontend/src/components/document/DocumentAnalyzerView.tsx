@@ -24,6 +24,7 @@ export const DocumentAnalyzerView: React.FC<DocumentAnalyzerViewProps> = ({ clie
   const [fileError, setFileError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [query, setQuery] = useState('');
+  const [cacheId, setCacheId] = useState<string | null>(null);
   const [history, setHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -54,6 +55,7 @@ export const DocumentAnalyzerView: React.FC<DocumentAnalyzerViewProps> = ({ clie
 
     setSelectedFile(file);
     setFilePreviewUrl(URL.createObjectURL(file));
+    setCacheId(null);
     setHistory([]);
   };
 
@@ -85,7 +87,49 @@ export const DocumentAnalyzerView: React.FC<DocumentAnalyzerViewProps> = ({ clie
     setSelectedFile(null);
     setFilePreviewUrl(null);
     setFileError(null);
+    setCacheId(null);
     setHistory([]);
+  };
+
+  const runDocumentStream = (
+    endpoint: string,
+    queryText: string | null,
+    useCacheId: string | null,
+    retried: boolean
+  ) => {
+    if (!selectedFile) return;
+
+    const formData = new FormData();
+    if (useCacheId) {
+      formData.append('cache_id', useCacheId);
+      formData.append('filename', selectedFile.name);
+    } else {
+      formData.append('file', selectedFile);
+      formData.append('filename', selectedFile.name);
+    }
+    if (queryText !== null) {
+      formData.append('query', queryText);
+    }
+
+    void startStream({
+      endpoint,
+      body: formData,
+      isFormData: true,
+      onComplete: (fullText, _sources, _marketData, completePayload) => {
+        if (completePayload?.cache_id) {
+          setCacheId(completePayload.cache_id);
+        }
+        setHistory((prev) => [...prev, { role: 'assistant', text: fullText }]);
+      },
+      onError: (errPayload) => {
+        if (errPayload.code === 'CACHE_EXPIRED' && useCacheId && !retried) {
+          setCacheId(null);
+          runDocumentStream(endpoint, queryText, null, true);
+          return true;
+        }
+        return false;
+      },
+    });
   };
 
   const handleAskQuestion = (questionText: string) => {
@@ -93,37 +137,14 @@ export const DocumentAnalyzerView: React.FC<DocumentAnalyzerViewProps> = ({ clie
 
     setHistory((prev) => [...prev, { role: 'user', text: questionText }]);
     setQuery('');
-
-    const formData = new FormData();
-    formData.append('file', selectedFile);
-    formData.append('query', questionText);
-
-    startStream({
-      endpoint: '/api/v2/rag/document',
-      body: formData,
-      isFormData: true,
-      onComplete: (fullText) => {
-        setHistory((prev) => [...prev, { role: 'assistant', text: fullText }]);
-      },
-    });
+    runDocumentStream('/api/v2/rag/document', questionText, cacheId, false);
   };
 
   const handleGenerateSummary = () => {
     if (!selectedFile || isStreaming) return;
 
     setHistory((prev) => [...prev, { role: 'user', text: 'Generate Executive Financial Summary' }]);
-
-    const formData = new FormData();
-    formData.append('file', selectedFile);
-
-    startStream({
-      endpoint: '/api/v2/rag/document/summary',
-      body: formData,
-      isFormData: true,
-      onComplete: (fullText) => {
-        setHistory((prev) => [...prev, { role: 'assistant', text: fullText }]);
-      },
-    });
+    runDocumentStream('/api/v2/rag/document/summary', null, cacheId, false);
   };
 
   return (

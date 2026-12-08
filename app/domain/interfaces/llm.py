@@ -10,6 +10,10 @@ from pydantic import BaseModel
 T = TypeVar("T", bound=BaseModel)
 
 
+class PDFCacheExpiredError(Exception):
+    """Raised when a referenced Gemini server-side CachedContent is expired or missing."""
+
+
 class LLMClient(ABC):
     """Abstract Base Class for Large Language Model operations."""
 
@@ -64,3 +68,23 @@ class LLMClient(ABC):
     ) -> List[List[float]]:
         """Generates semantic embedding vectors for a list of texts with optional batching and task type."""
         pass
+
+    async def get_or_create_pdf_cache(
+        self,
+        file_bytes: bytes,
+        mime_type: str = "application/pdf",
+        system_prompt: Optional[str] = None,
+        ttl_seconds: Optional[int] = None,
+        display_name: Optional[str] = None,
+    ) -> Optional[str]:
+        """Creates or reuses a server-side context cache handle, returning None if unsupported/skipped."""
+        return None
+
+    async def generate_cached_multimodal_stream(
+        self,
+        prompt: str,
+        cache_id: str,
+    ) -> AsyncIterator[str]:
+        """Streams generation using a server-side context cache handle."""
+        raise PDFCacheExpiredError("Server-side PDF context caching is not supported by this LLM client.")
+        yield ""  # pragma: no cover

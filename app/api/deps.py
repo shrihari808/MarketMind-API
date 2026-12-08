@@ -4,7 +4,9 @@ Provides injectable dependencies for database sessions, anonymous client identit
 external service adapters, and domain RAG orchestrators.
 """
 
-from typing import AsyncGenerator, Optional
+import threading
+import weakref
+from typing import Any, AsyncGenerator, Callable, Dict, Optional, TypeVar
 from fastapi import Request, Query, Header, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +22,7 @@ from app.infrastructure.llm.gemini import GeminiLLMClient
 from app.infrastructure.market.yfinance_client import YFinanceMarketClient
 from app.infrastructure.search.factory import SearchEngineFactory
 from app.infrastructure.scrapers.web_scraper import TrafilaturaWebScraper
+from app.infrastructure.vector_store.lance_store import LanceVectorStore
 
 from app.services.web_rag import WebRAGService
 from app.services.document_rag import DocumentRAGService
@@ -27,6 +30,21 @@ from app.services.reddit_rag import RedditRAGService
 from app.services.dashboard import MarketDashboardService
 from app.services.deep_research import DeepResearchService
 from app.services.filings_vault import DocumentVaultService
+
+T = TypeVar("T")
+
+_SINGLETON_ATTRS = (
+    "llm_client",
+    "query_analyzer_llm_client",
+    "market_client",
+    "search_engine",
+    "scraper",
+    "vector_store",
+)
+
+_singleton_lock = threading.RLock()
+_fallback_singletons: Dict[str, Any] = {}
+_fallback_attached_states: "weakref.WeakSet[Any]" = weakref.WeakSet()
 
 
 # --- Anonymous Client Identity Dependency ---
@@ -58,36 +76,125 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
-# --- Infrastructure Adapters ---
+# --- Infrastructure Adapters (Lifespan Singletons with Thread-Safe Lazy Fallback) ---
 
-def get_llm_client() -> LLMClient:
-    """Provides the primary Gemini LLM client instance."""
-    return GeminiLLMClient()
-
-
-def get_query_analyzer_llm_client() -> LLMClient:
-    """Provides a fast, dedicated Gemini client for QueryAnalyzer (pinned to Flash-Lite)."""
-    settings = get_settings()
-    return GeminiLLMClient(
-        model_name=settings.GEMINI_QUERY_ANALYZER_MODEL,
-        thinking_level="minimal",
-        timeout_ms=20_000,
-    )
-
-
-def get_market_client() -> MarketDataClient:
-    """Provides the YFinance market data client instance."""
-    return YFinanceMarketClient()
+def _get_app_state(request: Optional[Request]) -> Optional[Any]:
+    """Safely extracts app.state from a FastAPI/Starlette Request or its ASGI scope."""
+    if request is None:
+        return None
+    app_obj = None
+    try:
+        app_obj = request.app
+    except Exception:
+        if hasattr(request, "scope") and isinstance(request.scope, dict):
+            app_obj = request.scope.get("app")
+    if app_obj is None:
+        return None
+    return getattr(app_obj, "state", None)
 
 
-def get_search_engine() -> SearchEngine:
-    """Provides the configured search engine instance (DuckDuckGo/Serper/Brave)."""
-    return SearchEngineFactory.get_search_engine()
+def _get_singleton(
+    request: Optional[Request],
+    attr_name: str,
+    factory: Callable[[], T],
+) -> T:
+    """
+    Resolves a shared infrastructure adapter from `request.app.state` when lifespan
+    is active, falling back cleanly to a thread-safe (`RLock`) lazy singleton cache.
+    """
+    state = _get_app_state(request)
+    if state is not None:
+        existing = getattr(state, attr_name, None)
+        if existing is not None:
+            return existing
+
+    with _singleton_lock:
+        if state is not None:
+            existing = getattr(state, attr_name, None)
+            if existing is not None:
+                return existing
+
+        if attr_name in _fallback_singletons:
+            instance = _fallback_singletons[attr_name]
+        else:
+            instance = factory()
+            _fallback_singletons[attr_name] = instance
+
+        if state is not None:
+            setattr(state, attr_name, instance)
+            try:
+                _fallback_attached_states.add(state)
+            except TypeError:
+                pass
+
+        return instance
 
 
-def get_scraper() -> WebScraper:
-    """Provides the lightweight HTML scraper with table extraction."""
-    return TrafilaturaWebScraper()
+def reset_dependency_singletons(app_instance: Optional[Any] = None) -> None:
+    """
+    Clears lazy fallback singletons and (optionally) singleton references on `app_instance.state`.
+    Intended for lifespan shutdown and deterministic unit test isolation.
+    """
+    with _singleton_lock:
+        _fallback_singletons.clear()
+        for state in list(_fallback_attached_states):
+            for attr_name in _SINGLETON_ATTRS:
+                if getattr(state, attr_name, None) is not None:
+                    setattr(state, attr_name, None)
+        _fallback_attached_states.clear()
+
+        if app_instance is not None:
+            target_state = getattr(app_instance, "state", None)
+            if target_state is not None:
+                for attr_name in _SINGLETON_ATTRS:
+                    if getattr(target_state, attr_name, None) is not None:
+                        setattr(target_state, attr_name, None)
+
+
+def get_llm_client(request: Request = None) -> LLMClient:  # type: ignore[assignment]
+    """Provides the shared primary Gemini LLM client instance."""
+    return _get_singleton(request, "llm_client", GeminiLLMClient)
+
+
+def get_query_analyzer_llm_client(request: Request = None) -> LLMClient:  # type: ignore[assignment]
+    """Provides the shared lightweight Gemini client for QueryAnalyzer (pinned to Flash-Lite)."""
+    def _factory() -> LLMClient:
+        settings = get_settings()
+        return GeminiLLMClient(
+            model_name=settings.GEMINI_QUERY_ANALYZER_MODEL,
+            thinking_level="minimal",
+            timeout_ms=20_000,
+        )
+
+    return _get_singleton(request, "query_analyzer_llm_client", _factory)
+
+
+def get_market_client(request: Request = None) -> MarketDataClient:  # type: ignore[assignment]
+    """Provides the shared YFinance market data client instance."""
+    return _get_singleton(request, "market_client", YFinanceMarketClient)
+
+
+def get_search_engine(request: Request = None) -> SearchEngine:  # type: ignore[assignment]
+    """Provides the shared configured search engine instance (DuckDuckGo/Serper/Brave)."""
+    return _get_singleton(request, "search_engine", SearchEngineFactory.get_search_engine)
+
+
+def get_scraper(request: Request = None) -> WebScraper:  # type: ignore[assignment]
+    """Provides the shared lightweight HTML scraper with table extraction."""
+    def _factory() -> WebScraper:
+        settings = get_settings()
+        return TrafilaturaWebScraper(timeout_seconds=settings.SCRAPER_TIMEOUT_SECONDS)
+
+    return _get_singleton(request, "scraper", _factory)
+
+
+def get_vector_store(request: Request = None) -> LanceVectorStore:  # type: ignore[assignment]
+    """Provides the shared embedded LanceDB vector store singleton."""
+    def _factory() -> LanceVectorStore:
+        llm_client = get_llm_client(request)
+        return LanceVectorStore(llm_client=llm_client)
+
+    return _get_singleton(request, "vector_store", _factory)
 
 
 # --- Business Services Dependencies ---
@@ -97,7 +204,8 @@ def get_web_rag_service(
     query_analyzer_llm: LLMClient = Depends(get_query_analyzer_llm_client),
     search: SearchEngine = Depends(get_search_engine),
     scraper: WebScraper = Depends(get_scraper),
-    market: MarketDataClient = Depends(get_market_client)
+    market: MarketDataClient = Depends(get_market_client),
+    vector_store: LanceVectorStore = Depends(get_vector_store),
 ) -> WebRAGService:
     """Injects configured WebRAGService."""
     return WebRAGService(
@@ -105,6 +213,7 @@ def get_web_rag_service(
         search_engine=search,
         scraper=scraper,
         market_client=market,
+        vector_store=vector_store,
         query_analyzer_llm_client=query_analyzer_llm,
     )
 
@@ -156,7 +265,11 @@ def get_deep_research_service(
 
 
 def get_document_vault_service(
-    llm: LLMClient = Depends(get_llm_client)
+    llm: LLMClient = Depends(get_llm_client),
+    vector_store: LanceVectorStore = Depends(get_vector_store),
 ) -> DocumentVaultService:
-    """Injects configured DocumentVaultService backed by LanceDB."""
-    return DocumentVaultService(llm_client=llm)
+    """Injects configured DocumentVaultService backed by shared LanceDB singleton."""
+    return DocumentVaultService(
+        llm_client=llm,
+        vector_store=vector_store,
+    )

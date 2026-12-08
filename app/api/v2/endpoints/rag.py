@@ -155,38 +155,78 @@ async def web_rag_endpoint(
     return result
 
 
+async def _resolve_document_inputs(
+    file: Optional[UploadFile],
+    cache_id: Optional[str],
+    filename: Optional[str],
+) -> tuple[Optional[bytes], Optional[str], str, str]:
+    """Validates and resolves optional PDF UploadFile and/or cache_id inputs."""
+    clean_cache_id = cache_id.strip() if cache_id and cache_id.strip() else None
+    if file is None and clean_cache_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Either 'file' or 'cache_id' must be provided.",
+        )
+
+    file_bytes: Optional[bytes] = None
+    if file is not None:
+        fname = (file.filename or "").strip()
+        if not fname.lower().endswith(".pdf"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid file format. Only PDF documents are supported.",
+            )
+        file_bytes = await file.read()
+        if len(file_bytes) > 20 * 1024 * 1024:  # 20MB limit
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="File size exceeds the 20 MB limit.",
+            )
+        if len(file_bytes) == 0 and clean_cache_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded PDF file is empty.",
+            )
+        if len(file_bytes) == 0:
+            file_bytes = None
+
+    resolved_filename = (
+        (file.filename.strip() if file and file.filename and file.filename.strip() else None)
+        or (filename.strip() if filename and filename.strip() else None)
+        or "document.pdf"
+    )
+    resolved_mime = (file.content_type if file and file.content_type else None) or "application/pdf"
+    return file_bytes, clean_cache_id, resolved_filename, resolved_mime
+
+
 @router.post(
     "/document",
     summary="Multimodal PDF Financial Document Q&A via SSE Streaming"
 )
 async def document_rag_endpoint(
-    file: UploadFile = File(..., description="Financial report or filing (PDF format)"),
+    file: Optional[UploadFile] = File(default=None, description="Financial report or filing (PDF format)"),
     query: str = Form(..., description="User question regarding the uploaded document"),
+    cache_id: Optional[str] = Form(default=None, description="Reusable Gemini server-side cache handle"),
+    filename: Optional[str] = Form(default=None, description="Document filename when reusing cache_id"),
     doc_service: DocumentRAGService = Depends(get_document_rag_service)
 ):
     """
-    Streams multimodal document analysis directly from raw PDF bytes using Gemini's native
-    1M+ token window. No OCR, chunking, or disk storage required.
+    Streams multimodal document analysis from raw PDF bytes or a cached server-side handle
+    using Gemini's native 1M+ token window. No OCR, chunking, or disk storage required.
     """
-    if not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file format. Only PDF documents are supported."
-        )
-
-    file_bytes = await file.read()
-    if len(file_bytes) > 20 * 1024 * 1024:  # 20MB limit
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="File size exceeds the 20 MB limit."
-        )
+    file_bytes, clean_cache_id, resolved_filename, resolved_mime = await _resolve_document_inputs(
+        file=file,
+        cache_id=cache_id,
+        filename=filename,
+    )
 
     async def event_generator():
         async for sse_msg in doc_service.stream_query(
             query=query,
             file_bytes=file_bytes,
-            filename=file.filename or "document.pdf",
-            mime_type=file.content_type or "application/pdf"
+            filename=resolved_filename,
+            mime_type=resolved_mime,
+            cache_id=clean_cache_id,
         ):
             yield sse_msg.to_sse()
 
@@ -206,30 +246,27 @@ async def document_rag_endpoint(
     summary="Multimodal Executive Financial Summary of PDF via SSE Streaming"
 )
 async def document_summary_endpoint(
-    file: UploadFile = File(..., description="Financial statement or annual report (PDF format)"),
+    file: Optional[UploadFile] = File(default=None, description="Financial statement or annual report (PDF format)"),
+    cache_id: Optional[str] = Form(default=None, description="Reusable Gemini server-side cache handle"),
+    filename: Optional[str] = Form(default=None, description="Document filename when reusing cache_id"),
     doc_service: DocumentRAGService = Depends(get_document_rag_service)
 ):
     """
     Streams an institutional executive summary (key highlights, financials, risk factors)
-    directly from an uploaded PDF.
+    directly from an uploaded PDF or reusable server-side cache handle.
     """
-    if not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file format. Only PDF documents are supported."
-        )
-
-    file_bytes = await file.read()
-    if len(file_bytes) > 20 * 1024 * 1024:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="File size exceeds the 20 MB limit."
-        )
+    file_bytes, clean_cache_id, resolved_filename, resolved_mime = await _resolve_document_inputs(
+        file=file,
+        cache_id=cache_id,
+        filename=filename,
+    )
 
     async def event_generator():
         async for sse_msg in doc_service.stream_summary(
             file_bytes=file_bytes,
-            filename=file.filename or "document.pdf"
+            filename=resolved_filename,
+            mime_type=resolved_mime,
+            cache_id=clean_cache_id,
         ):
             yield sse_msg.to_sse()
 

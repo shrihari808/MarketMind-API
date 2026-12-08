@@ -11,6 +11,7 @@ import re
 import time
 from typing import Any, AsyncIterator, List, Optional, Dict, Tuple
 from app.core.cache import get_ttl_cache
+from app.core.chunking import chunk_text_structural
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.domain.interfaces.llm import LLMClient
@@ -75,32 +76,62 @@ class WebRAGService:
         else:
             self.reranker = FreshnessReranker()
 
+    _CONTEXT_HEADER_RE = re.compile(r"^\[(?:Entity:|Source:)[^\n]*\]\n?")
+    _CITATION_BRACKET_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
+    _MARKET_DATA_CITE_RE = re.compile(r"\[\s*market\s+data\s*\]", re.IGNORECASE)
+    _ABSTENTION_PHRASES = (
+        "lack of data",
+        "insufficient information",
+        "insufficient data",
+        "not enough information",
+        "do not have enough data",
+        "don't have enough data",
+        "no data available",
+        "unable to provide a comprehensive",
+        "cannot determine from the provided",
+    )
+
     @staticmethod
     def _chunk_text(text: str, chunk_size: Optional[int] = None, overlap: Optional[int] = None) -> List[str]:
-        """Splits document text into overlapping word chunks based on settings."""
+        """Splits document text into structure- and table-aware word chunks based on settings."""
         settings = get_settings()
-        c_size = chunk_size or settings.RAG_CHUNK_SIZE
-        o_lap = overlap or settings.RAG_CHUNK_OVERLAP
+        c_size = chunk_size if chunk_size is not None else settings.RAG_CHUNK_SIZE
+        o_lap = overlap if overlap is not None else settings.RAG_CHUNK_OVERLAP
+        return chunk_text_structural(
+            text,
+            chunk_size=c_size,
+            overlap=o_lap,
+            unit="words",
+        )
 
-        words = text.split()
-        if len(words) <= c_size:
-            return [text]
+    @staticmethod
+    def _format_contextual_header(
+        citation: SourceCitation,
+        entity_label: Optional[str] = None,
+        published_date: Optional[str] = None,
+    ) -> str:
+        """Formats a deterministic zero-LLM-cost contextual header for a web passage chunk."""
+        domain = citation.domain or BM25Reranker.extract_domain(citation.url)
+        pub = " ".join((published_date or citation.publication_date or "Unknown").split()) or "Unknown"
+        title = " ".join((citation.title or "Web Source").split())[:120] or "Web Source"
+        clean_entity = " ".join(entity_label.split()) if entity_label else ""
+        if clean_entity:
+            return f"[Entity: {clean_entity} | Source: {domain} | Published: {pub} | Title: {title}]"
+        return f"[Source: {domain} | Published: {pub} | Title: {title}]"
 
-        chunks = []
-        start = 0
-        while start < len(words):
-            end = min(start + c_size, len(words))
-            chunk = " ".join(words[start:end])
-            chunks.append(chunk)
-            if end >= len(words):
-                break
-            start += c_size - o_lap
-        return chunks
+    @classmethod
+    def _strip_contextual_header(cls, text: str) -> str:
+        """Removes a leading contextual header line injected by _format_contextual_header."""
+        if not text:
+            return ""
+        return cls._CONTEXT_HEADER_RE.sub("", text, count=1)
 
     def _extract_passages(
         self,
         documents: List[ScrapedDocument],
-        citations_map: Dict[str, SourceCitation]
+        citations_map: Dict[str, SourceCitation],
+        entity_label: Optional[str] = None,
+        include_context_header: bool = False,
     ) -> List[PassageChunk]:
         """Converts scraped documents into indexed passage chunks linked to source citations."""
         settings = get_settings()
@@ -124,11 +155,22 @@ class WebRAGService:
             elif not citation.publication_date and doc.published_date:
                 citation.publication_date = doc.published_date
 
+            header = (
+                self._format_contextual_header(
+                    citation,
+                    entity_label=entity_label,
+                    published_date=doc.published_date or citation.publication_date,
+                )
+                if include_context_header
+                else None
+            )
+
             chunks = self._chunk_text(doc.content, chunk_size=settings.RAG_CHUNK_SIZE, overlap=settings.RAG_CHUNK_OVERLAP)
             for idx, text_chunk in enumerate(chunks[:8]):  # Cap at top 8 chunks per document
+                chunk_text = f"{header}\n{text_chunk}" if header else text_chunk
                 passages.append(
                     PassageChunk(
-                        text=text_chunk,
+                        text=chunk_text,
                         source=citation,
                         score=0.0,
                         chunk_index=idx
@@ -322,6 +364,8 @@ class WebRAGService:
         self,
         citations_to_scrape: List[SourceCitation],
         scraped_docs: List[ScrapedDocument],
+        entity_label: Optional[str] = None,
+        include_context_header: bool = False,
     ) -> List[PassageChunk]:
         """
         Builds passage chunks per citation, matching redirected URLs cleanly and falling back
@@ -375,6 +419,16 @@ class WebRAGService:
             if doc and not cit.publication_date and doc.published_date:
                 cit.publication_date = doc.published_date
 
+            header = (
+                self._format_contextual_header(
+                    cit,
+                    entity_label=entity_label,
+                    published_date=(doc.published_date if doc else None) or cit.publication_date,
+                )
+                if include_context_header
+                else None
+            )
+
             body = (doc.content or "").strip() if doc else ""
             if doc and doc.success and len(body) >= 100:
                 chunks = self._chunk_text(
@@ -383,9 +437,10 @@ class WebRAGService:
                     overlap=settings.RAG_CHUNK_OVERLAP,
                 )
                 for idx, text_chunk in enumerate(chunks[:8]):
+                    chunk_text = f"{header}\n{text_chunk}" if header else text_chunk
                     passages.append(
                         PassageChunk(
-                            text=text_chunk,
+                            text=chunk_text,
                             source=cit,
                             score=0.0,
                             chunk_index=idx,
@@ -394,18 +449,21 @@ class WebRAGService:
             else:
                 snippet = (cit.snippet or "").strip()
                 if snippet:
+                    raw_text = f"Title: {cit.title}\n{snippet}"
+                    chunk_text = f"{header}\n{raw_text}" if header else raw_text
                     passages.append(
                         PassageChunk(
-                            text=f"Title: {cit.title}\n{snippet}",
+                            text=chunk_text,
                             source=cit,
                             score=0.0,
                             chunk_index=0,
                         )
                     )
                 elif doc and doc.success and body:
+                    chunk_text = f"{header}\n{body}" if header else body
                     passages.append(
                         PassageChunk(
-                            text=body,
+                            text=chunk_text,
                             source=cit,
                             score=0.0,
                             chunk_index=0,
@@ -543,7 +601,8 @@ class WebRAGService:
             return False, f"low_top_score:{top_score:.3f}<{settings.CRAG_SCORE_FLOOR}"
 
         corpus_lower = " ".join(
-            f"{p.text} {p.source.title if p.source else ''}" for p in passages
+            f"{cls._strip_contextual_header(p.text)} {p.source.title if p.source else ''}"
+            for p in passages
         ).lower()
 
         target_tickers = [t for t in tickers[:3] if t]
@@ -592,6 +651,37 @@ class WebRAGService:
             final_passages.append(p.model_copy(update={"source": reindexed_src}))
 
         return final_sources, final_passages
+
+    @classmethod
+    def _validate_generation(
+        cls,
+        answer: str,
+        final_sources: List[SourceCitation],
+        has_market_data: bool,
+    ) -> Tuple[List[int], bool, bool]:
+        """
+        Zero-latency post-generation validator checking:
+        1. Out-of-range [N] citation indices vs emitted final_sources IDs.
+        2. Whether [Market Data] was cited when market_blocks were injected.
+        3. Deterministic lack-of-data / insufficient-information abstention phrases.
+        """
+        valid_ids = {s.id for s in final_sources}
+        cited_nums = set()
+        for match in cls._CITATION_BRACKET_RE.finditer(answer or ""):
+            for part in match.group(1).split(","):
+                part_s = part.strip()
+                if part_s.isdigit():
+                    cited_nums.add(int(part_s))
+        out_of_range = sorted(n for n in cited_nums if n not in valid_ids)
+
+        market_data_grounded = bool(
+            has_market_data and cls._MARKET_DATA_CITE_RE.search(answer or "")
+        )
+
+        ans_lower = (answer or "").lower()
+        abstention_detected = any(phrase in ans_lower for phrase in cls._ABSTENTION_PHRASES)
+
+        return out_of_range, market_data_grounded, abstention_detected
 
     async def stream(
         self,
@@ -656,6 +746,15 @@ class WebRAGService:
             if len(tickers) >= 3:
                 break
         primary_ticker: Optional[str] = tickers[0] if tickers else None
+        company_clean = (analysis.company_name or "").strip()
+        if company_clean and tickers:
+            entity_label: Optional[str] = f"{company_clean} ({', '.join(tickers)})"
+        elif tickers:
+            entity_label = ", ".join(tickers)
+        elif company_clean:
+            entity_label = company_clean
+        else:
+            entity_label = None
 
         use_financial_summary = bool(
             tickers
@@ -884,7 +983,12 @@ class WebRAGService:
 
             # Step 5: Passage Extraction with Per-Citation Snippet Fallback & Intent-Aware Freshness Reranking
             t_chunk = time.perf_counter()
-            passages = self._build_passages_with_fallback(citations_to_scrape, scraped_docs)
+            passages = self._build_passages_with_fallback(
+                citations_to_scrape,
+                scraped_docs,
+                entity_label=entity_label,
+                include_context_header=True,
+            )
             timings.chunk_extract_ms = self._ms_since(t_chunk)
             timings.passages_extracted = len(passages)
 
@@ -960,7 +1064,12 @@ class WebRAGService:
                                 new_to_scrape = new_citations[: settings.MAX_SCRAPED_SOURCES]
 
                             new_docs = await self.scraper.scrape_many([c.url for c in new_to_scrape])
-                            new_passages = self._build_passages_with_fallback(new_to_scrape, new_docs)
+                            new_passages = self._build_passages_with_fallback(
+                                new_to_scrape,
+                                new_docs,
+                                entity_label=entity_label,
+                                include_context_header=True,
+                            )
                             merged_passages = list(passages) + new_passages
 
                             if isinstance(self.reranker, HybridReranker):
@@ -1157,6 +1266,7 @@ Provide a comprehensive, well-structured financial analysis addressing the quest
         )
 
         token_count = 0
+        answer_chunks: List[str] = []
         t_llm = time.perf_counter()
         try:
             async for token in self.llm.generate_stream(
@@ -1167,6 +1277,7 @@ Provide a comprehensive, well-structured financial analysis addressing the quest
                 if token_count == 0:
                     timings.llm_ttft_ms = self._ms_since(t_llm)
                 token_count += 1
+                answer_chunks.append(token)
                 yield SSEMessage(event="token", data={"token": token})
             timings.llm_total_ms = self._ms_since(t_llm)
         except Exception as e:
@@ -1180,6 +1291,23 @@ Provide a comprehensive, well-structured financial analysis addressing the quest
                 err_payload["selected_passages"] = [p.model_dump() for p in selected_passages]
             yield SSEMessage(event="error", data=err_payload)
             return
+
+        if token_count > 0 and not retrieval_only:
+            full_answer = "".join(answer_chunks)
+            out_of_range, mkt_grounded, abstained = self._validate_generation(
+                answer=full_answer,
+                final_sources=final_sources,
+                has_market_data=bool(market_blocks),
+            )
+            timings.out_of_range_citations = out_of_range
+            timings.market_data_grounded = mkt_grounded
+            timings.abstention_detected = abstained
+            if out_of_range or abstained:
+                logger.warning(
+                    f"[WebRAGService] Post-generation validation alert "
+                    f"(out_of_range_citations={out_of_range}, abstention_detected={abstained}, "
+                    f"market_data_grounded={mkt_grounded})."
+                )
 
         elapsed = round(time.time() - start_time, 2)
         timings.total_ms = self._ms_since(pipeline_perf)

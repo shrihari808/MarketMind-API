@@ -7,9 +7,9 @@ with proxy header resolution (X-Forwarded-For) and minimal RAM footprint.
 import time
 from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.core.config import get_settings
 from app.core.logging import logger
@@ -84,10 +84,43 @@ class SlidingWindowRateLimiter:
 
         real_ip = request.headers.get("X-Real-IP")
         if real_ip:
-            return real_ip.strip()
+            client_ip = real_ip.strip()
+            if client_ip:
+                return client_ip
 
         if request.client and request.client.host:
             return request.client.host
+
+        return "127.0.0.1"
+
+    def get_client_ip_from_scope(self, scope: Scope) -> str:
+        """
+        Extracts client IP directly from an ASGI scope without constructing a Starlette Request.
+        Prioritizes X-Forwarded-For (client, proxy1, proxy2) -> X-Real-IP -> scope["client"][0].
+        """
+        forwarded_for: Optional[str] = None
+        real_ip: Optional[str] = None
+
+        for raw_name, raw_value in scope.get("headers", []):
+            name = raw_name.lower()
+            if name == b"x-forwarded-for" and forwarded_for is None:
+                forwarded_for = raw_value.decode("latin-1")
+            elif name == b"x-real-ip" and real_ip is None:
+                real_ip = raw_value.decode("latin-1")
+
+        if forwarded_for:
+            client_ip = forwarded_for.split(",")[0].strip()
+            if client_ip:
+                return client_ip
+
+        if real_ip:
+            client_ip = real_ip.strip()
+            if client_ip:
+                return client_ip
+
+        client = scope.get("client")
+        if client and len(client) >= 1 and client[0]:
+            return str(client[0])
 
         return "127.0.0.1"
 
@@ -132,41 +165,46 @@ class SlidingWindowRateLimiter:
 rate_limiter = SlidingWindowRateLimiter()
 
 
-class IPRateLimitMiddleware(BaseHTTPMiddleware):
+class IPRateLimitMiddleware:
     """
-    FastAPI / Starlette middleware enforcing IP-wise rate limits.
-    Bypasses documentation, OpenAPI schema, and health check endpoints.
+    Pure ASGI middleware enforcing IP-wise rate limits with zero response buffering.
+    Bypasses non-HTTP scopes, documentation, OpenAPI schema, and health check endpoints.
     """
 
     EXEMPT_PATHS = {"/docs", "/redoc", "/openapi.json", "/api/v2/health", "/api/v2/health/rate-limit", "/"}
 
-    async def dispatch(self, request: Request, call_next) -> Response:
-        # Check if rate limiting is enabled
-        if not rate_limiter.is_enabled:
-            return await call_next(request)
+    def __init__(self, app: ASGIApp):
+        self.app = app
 
-        # Bypass exempt paths
-        if request.url.path in self.EXEMPT_PATHS or request.url.path.startswith("/api/v2/health"):
-            return await call_next(request)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
-        client_ip = rate_limiter.get_client_ip(request)
+        path = scope.get("path", "")
+        if not rate_limiter.is_enabled or path in self.EXEMPT_PATHS or path.startswith("/api/v2/health"):
+            await self.app(scope, receive, send)
+            return
+
+        client_ip = rate_limiter.get_client_ip_from_scope(scope)
         allowed, retry_after = rate_limiter.is_allowed(client_ip)
 
         if not allowed:
             active_limit = rate_limiter.limit_per_minute
             logger.warning(
                 f"[RateLimiter] Rate limit exceeded for IP: {client_ip} "
-                f"({active_limit} req/min). Path: {request.url.path}"
+                f"({active_limit} req/min). Path: {path}"
             )
-            return JSONResponse(
+            response = JSONResponse(
                 status_code=429,
                 content={
                     "error": "Too Many Requests",
                     "detail": f"Rate limit exceeded. Maximum {active_limit} requests per minute allowed.",
-                    "retry_after_seconds": retry_after
+                    "retry_after_seconds": retry_after,
                 },
-                headers={"Retry-After": str(retry_after)}
+                headers={"Retry-After": str(retry_after)},
             )
+            await response(scope, receive, send)
+            return
 
-        response = await call_next(request)
-        return response
+        await self.app(scope, receive, send)

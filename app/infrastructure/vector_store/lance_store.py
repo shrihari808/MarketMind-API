@@ -17,6 +17,7 @@ from typing import List, Dict, Any, Optional
 import lancedb
 from lancedb.index import FTS
 from lancedb.rerankers import RRFReranker
+from app.core.chunking import chunk_text_structural
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.domain.interfaces.vector_store import VectorStore
@@ -153,17 +154,13 @@ class LanceVectorStore(VectorStore):
         return await self.llm_client.get_embeddings(texts, **kwargs)
 
     def _chunk_text(self, text: str, chunk_size: int = 800, overlap: int = 150) -> List[str]:
-        """Simple character text chunker with overlap."""
-        chunks = []
-        start = 0
-        text_len = len(text)
-        while start < text_len:
-            end = min(start + chunk_size, text_len)
-            chunks.append(text[start:end])
-            if end >= text_len:
-                break
-            start += chunk_size - overlap
-        return chunks
+        """Structure- and table-aware character text chunker with overlap."""
+        return chunk_text_structural(
+            text,
+            chunk_size=chunk_size,
+            overlap=overlap,
+            unit="chars",
+        )
 
     # --- Standard VectorStore Interface Methods ---
 
