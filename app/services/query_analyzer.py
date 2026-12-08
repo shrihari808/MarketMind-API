@@ -7,6 +7,7 @@ detects stock tickers, resolves exchange symbols, and reformulates follow-up que
 import re
 from datetime import datetime, timezone
 from typing import List, Optional, Dict, Tuple
+from app.core.cache import get_ttl_cache
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.domain.interfaces.llm import LLMClient
@@ -100,6 +101,26 @@ class QueryAnalyzer:
             timeout_ms=20_000,
         )
         self.market = market_client or YFinanceMarketClient()
+        self._analysis_cache = get_ttl_cache(
+            "query_analysis",
+            max_entries=512,
+            redis_url=settings.REDIS_URL,
+        )
+        self._cache_ttl_seconds = max(0, int(settings.SEARCH_CACHE_TTL_SECONDS))
+
+    def _has_explicit_non_financial_signal(self, query_lower: str) -> bool:
+        """Returns True when a query contains explicit non-financial signals and zero financial keywords."""
+        has_non_fin_signal = any(
+            re.search(rf"\b{re.escape(sig)}\b", query_lower)
+            for sig in self.NON_FINANCIAL_SIGNALS
+        )
+        if not has_non_fin_signal:
+            return False
+        has_fin_keyword = any(
+            re.search(rf"\b{re.escape(k)}\b", query_lower)
+            for k in self.FINANCIAL_KEYWORDS
+        )
+        return not has_fin_keyword
 
     def _is_followup_question(self, query: str, chat_history: Optional[List[Dict[str, str]]]) -> bool:
         """Determines if the query relies on preceding conversation context."""
@@ -332,6 +353,36 @@ class QueryAnalyzer:
             f"[QueryAnalyzer] Starting query analysis for: '{query}' "
             f"(country={country}, history_turns={len(chat_history) if chat_history else 0})"
         )
+        query_lower = query.lower().strip()
+
+        # Deterministic OOD fast-reject for explicit non-financial queries without financial keywords
+        if not chat_history and self._has_explicit_non_financial_signal(query_lower):
+            logger.info(
+                f"[QueryAnalyzer] Deterministic OOD fast-reject triggered for: '{query}'"
+            )
+            return QueryAnalysisResult(
+                is_financial=False,
+                financial_reason="Query contains explicit non-financial consumer/general signals without financial or market intent.",
+                detected_ticker=None,
+                detected_tickers=[],
+                company_name=None,
+                requires_market_data=False,
+                query_intent="general_finance",
+                search_timelimit="m",
+                sub_queries=[],
+                target_date=None,
+                reformulated_query=query,
+            )
+
+        # Short-TTL cache for single-turn standalone queries (scoped by llm instance identity for test isolation)
+        cache_key: Optional[str] = None
+        if not chat_history and self._cache_ttl_seconds > 0:
+            cache_key = f"{id(self.llm)}::{country.upper()}::{query_lower}"
+            cached_payload = await self._analysis_cache.get(cache_key)
+            if isinstance(cached_payload, dict):
+                logger.debug(f"[QueryAnalyzer] TTL cache hit for standalone query: '{query}'")
+                return QueryAnalysisResult.model_validate(cached_payload)
+
         today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         history_context = ""
         if chat_history:
@@ -354,7 +405,7 @@ Recent Conversation History (if any):
 {history_context or "None"}
 
 Tasks:
-1. is_financial: true if the query asks about stocks, companies, business, economy, crypto, or investing; false otherwise.
+1. is_financial: true ONLY if the user's primary intent is about stocks, investing, corporate financials/strategy, economy, markets, or crypto. Return false for consumer product reviews, gaming FPS benchmarks, recipes, entertainment/game lists, car maintenance, sports scores, travel/weather, workouts, or coding tutorials—EVEN IF a publicly traded company (e.g. Nvidia, Apple, Tesla, Microsoft, Amazon) is mentioned.
 2. financial_reason: short explanation of classification.
 3. company_name: Name(s) of the company or companies mentioned, if any (e.g. "Tata Motors", "TCS vs Infosys", "Nvidia", "State Bank of India").
 4. detected_tickers: List of up to 3 resolved stock tickers or company names for single, demerged, or comparative queries (e.g. ["TCS.NS", "INFY.NS"] for "TCS vs Infosys", ["TMPV.NS", "TMCV.NS"] for demerged Tata Motors). Leave empty if no specific company is mentioned.
@@ -482,6 +533,8 @@ Tasks:
                 logger.info(f"[QueryAnalyzer] Query classified as NON-FINANCIAL. Reason: {result.financial_reason}")
 
             logger.debug(f"[QueryAnalyzer] Sub-queries generated: {result.sub_queries}")
+            if cache_key and self._cache_ttl_seconds > 0:
+                await self._analysis_cache.set(cache_key, result.model_dump(), self._cache_ttl_seconds)
             return result
 
         except Exception as e:

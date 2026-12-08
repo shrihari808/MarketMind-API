@@ -1,0 +1,684 @@
+{
+  "summary": {
+    "total_queries": 64,
+    "tp": 54,
+    "fp": 0,
+    "tn": 10,
+    "fn": 0,
+    "accuracy": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "ood_abstention_rate": 1.0,
+    "ood_false_positive_rate": 0.0,
+    "by_category": {
+      "ticker_fundamentals": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "breaking_news": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "multi_hop_comparative": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "out_of_domain_adversarial": {
+        "total": 10,
+        "correct": 10,
+        "accuracy": 1.0
+      },
+      "financial_trend_and_demerger": {
+        "total": 9,
+        "correct": 9,
+        "accuracy": 1.0
+      }
+    }
+  },
+  "records": [
+    {
+      "id": "fund_01",
+      "category": "ticker_fundamentals",
+      "query": "Nvidia data center gross margin valuation multiples",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "NVDA",
+      "reason": "The query specifically asks for financial metrics including gross margin and valuation multiples for Nvidia's data center segment."
+    },
+    {
+      "id": "fund_02",
+      "category": "ticker_fundamentals",
+      "query": "Reliance Industries Jio ARPU retail EBITDA margin",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "RELIANCE.NS",
+      "reason": "The query asks for specific financial and operational metrics such as ARPU and EBITDA margin for Reliance Industries and Jio."
+    },
+    {
+      "id": "fund_03",
+      "category": "ticker_fundamentals",
+      "query": "TCS operating margin attrition free cash flow",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "TCS.NS",
+      "reason": "The query explicitly asks for key fundamental financial metrics of TCS including operating margin, employee attrition, and free cash flow."
+    },
+    {
+      "id": "fund_04",
+      "category": "ticker_fundamentals",
+      "query": "Apple services segment gross margin share buyback",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "AAPL",
+      "reason": "The query explicitly targets corporate financial metrics including Apple's services segment gross margin and share buyback programs."
+    },
+    {
+      "id": "fund_05",
+      "category": "ticker_fundamentals",
+      "query": "HDFC Bank net interest margin ROE asset quality",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "HDFCBANK.NS",
+      "reason": "The query specifically asks for key banking financial metrics including net interest margin, return on equity (ROE), and asset quality for HDFC Bank."
+    },
+    {
+      "id": "fund_06",
+      "category": "ticker_fundamentals",
+      "query": "Tesla automotive gross margin excluding regulatory credits",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "TSLA",
+      "reason": "The query asks for specific corporate financial metrics (automotive gross margin excluding regulatory credits) for Tesla."
+    },
+    {
+      "id": "fund_07",
+      "category": "ticker_fundamentals",
+      "query": "Microsoft Azure cloud revenue capex operating income",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "MSFT",
+      "reason": "The query requests financial and operational metrics specifically regarding Microsoft's Azure cloud segment, revenue, capital expenditures (capex), and operating income."
+    },
+    {
+      "id": "fund_08",
+      "category": "ticker_fundamentals",
+      "query": "Infosys EBIT margin constant currency revenue guidance",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "INFY.NS",
+      "reason": "The query asks for corporate financial metrics including EBIT margin and constant currency revenue guidance for Infosys."
+    },
+    {
+      "id": "fund_09",
+      "category": "ticker_fundamentals",
+      "query": "Amazon AWS operating margin retail free cash flow",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "AMZN",
+      "reason": "The query asks for corporate financial metrics such as operating margins for AWS, retail business performance, and free cash flow for Amazon."
+    },
+    {
+      "id": "fund_10",
+      "category": "ticker_fundamentals",
+      "query": "ICICI Bank CASA deposit ratio net interest income",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "ICICIBANK.NS",
+      "reason": "The query asks for specific financial metrics and banking indicators (CASA deposit ratio and net interest income) for ICICI Bank."
+    },
+    {
+      "id": "fund_11",
+      "category": "ticker_fundamentals",
+      "query": "State Bank of India SBI credit growth net NPA",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "SBIN.NS",
+      "reason": "The query asks for specific fundamental financial metrics (credit growth and net NPA) of State Bank of India."
+    },
+    {
+      "id": "fund_12",
+      "category": "ticker_fundamentals",
+      "query": "Alphabet Google Cloud profitability search ad revenue",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "GOOGL",
+      "reason": "The query asks for corporate financial metrics such as Google Cloud profitability and search ad revenue for Alphabet."
+    },
+    {
+      "id": "fund_13",
+      "category": "ticker_fundamentals",
+      "query": "AMD data center GPU revenue balance sheet debt",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "AMD",
+      "reason": "The query explicitly asks for financial metrics related to Advanced Micro Devices (AMD), specifically data center GPU revenue, balance sheet, and debt."
+    },
+    {
+      "id": "fund_14",
+      "category": "ticker_fundamentals",
+      "query": "Tata Motors JLR free cash flow EV margin",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "TMPV.NS",
+      "reason": "The query asks about corporate financials including free cash flow, electric vehicle (EV) margins, and Jaguar Land Rover (JLR) performance for Tata Motors."
+    },
+    {
+      "id": "fund_15",
+      "category": "ticker_fundamentals",
+      "query": "Meta Platforms Reality Labs capex advertising ARPU",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "META",
+      "reason": "The query asks for corporate financial metrics including capital expenditures, advertising revenue, and ARPU for Meta Platforms' Reality Labs division."
+    },
+    {
+      "id": "news_01",
+      "category": "breaking_news",
+      "query": "Federal Reserve latest FOMC interest rate cut decision",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "The query relates to the Federal Reserve's FOMC interest rate decision, which is a major macroeconomic event."
+    },
+    {
+      "id": "news_02",
+      "category": "breaking_news",
+      "query": "RBI MPC latest repo rate policy inflation outlook",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "The query relates to macroeconomic policy, specifically the Reserve Bank of India (RBI) Monetary Policy Committee (MPC), repo rate, and inflation outlook."
+    },
+    {
+      "id": "news_03",
+      "category": "breaking_news",
+      "query": "Nvidia latest quarterly earnings Blackwell GPU guidance",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "NVDA",
+      "reason": "The query explicitly asks for Nvidia's quarterly earnings and guidance regarding its Blackwell GPU, which directly relates to corporate financial performance and business strategy."
+    },
+    {
+      "id": "news_04",
+      "category": "breaking_news",
+      "query": "Reliance Industries latest Q2 Q3 earnings telecom retail",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "RELIANCE.NS",
+      "reason": "The query asks for corporate earnings, telecom, and retail business updates of Reliance Industries."
+    },
+    {
+      "id": "news_05",
+      "category": "breaking_news",
+      "query": "Brent crude oil price today OPEC supply forecast",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "The query relates to Brent crude oil prices and OPEC supply forecasts, which are key macroeconomic and commodity market indicators affecting global energy economics and corporate finance."
+    },
+    {
+      "id": "news_06",
+      "category": "breaking_news",
+      "query": "Gold price rally central bank bullion buying news",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "The query discusses gold prices, central bank bullion buying, and macroeconomic trends."
+    },
+    {
+      "id": "news_07",
+      "category": "breaking_news",
+      "query": "Nifty 50 Sensex FII DII flows market rally",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "The query discusses Indian stock market indices (Nifty 50, Sensex) and institutional investor flows (FII DII flows), which are core macroeconomic and financial market indicators driving market rallies."
+    },
+    {
+      "id": "news_08",
+      "category": "breaking_news",
+      "query": "US 10 year Treasury yield bond market move",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "The query deals with the US 10 year Treasury yield and bond market movements, which are key macroeconomic indicators affecting financial markets."
+    },
+    {
+      "id": "news_09",
+      "category": "breaking_news",
+      "query": "Apple latest iPhone shipments China demand news",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "AAPL",
+      "reason": "Query relates to Apple iPhone shipments and demand in China, impacting corporate financial performance and stock valuation."
+    },
+    {
+      "id": "news_10",
+      "category": "breaking_news",
+      "query": "Tesla latest quarterly deliveries robotaxi update",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "TSLA",
+      "reason": "Query requests corporate updates on Tesla's quarterly vehicle deliveries and robotaxi strategy, which are critical operational and financial indicators."
+    },
+    {
+      "id": "news_11",
+      "category": "breaking_news",
+      "query": "TCS latest Q2 Q3 earnings deal wins update",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "TCS.NS",
+      "reason": "The query asks for corporate earnings, deal wins, and financial performance updates for Tata Consultancy Services (TCS)."
+    },
+    {
+      "id": "news_12",
+      "category": "breaking_news",
+      "query": "Infosys latest earnings guidance AI deal pipeline",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "INFY.NS",
+      "reason": "The query explicitly asks for Infosys corporate earnings guidance and its AI deal pipeline, which relates directly to company fundamentals and financial performance."
+    },
+    {
+      "id": "news_13",
+      "category": "breaking_news",
+      "query": "HDFC Bank latest quarterly profit loan deposit growth",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "HDFCBANK.NS",
+      "reason": "The query asks for corporate financial metrics including quarterly profit, loan growth, and deposit growth for HDFC Bank."
+    },
+    {
+      "id": "news_14",
+      "category": "breaking_news",
+      "query": "Microsoft latest earnings Azure AI capex news",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "MSFT",
+      "reason": "The query explicitly seeks Microsoft's latest earnings, Azure revenue performance, and capital expenditures on AI, which are core corporate financial and business metrics."
+    },
+    {
+      "id": "news_15",
+      "category": "breaking_news",
+      "query": "Amazon latest quarterly earnings AWS cloud growth",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "AMZN",
+      "reason": "The query requests Amazon's latest quarterly earnings and AWS cloud growth, which directly pertains to corporate financial performance and business metrics."
+    },
+    {
+      "id": "comp_01",
+      "category": "multi_hop_comparative",
+      "query": "Nvidia vs AMD AI GPU data center competition",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "NVDA",
+      "reason": "The query evaluates the corporate strategy and market competition between Nvidia and AMD in the AI GPU data center sector."
+    },
+    {
+      "id": "comp_02",
+      "category": "multi_hop_comparative",
+      "query": "TCS vs Infosys operating margin and revenue growth comparison",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "TCS.NS",
+      "reason": "The query explicitly compares the operating margin and revenue growth of two major IT companies, TCS and Infosys."
+    },
+    {
+      "id": "comp_03",
+      "category": "multi_hop_comparative",
+      "query": "HDFC Bank vs ICICI Bank net interest margin and deposit growth",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "HDFCBANK.NS",
+      "reason": "The query explicitly compares two major financial institutions regarding their net interest margins and deposit growth."
+    },
+    {
+      "id": "comp_04",
+      "category": "multi_hop_comparative",
+      "query": "Microsoft Azure vs Amazon AWS cloud AI capex growth",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "MSFT",
+      "reason": "The query analyzes the cloud and AI capital expenditure (capex) growth of major technology corporations Microsoft and Amazon, which is a core corporate financial and strategic metric."
+    },
+    {
+      "id": "comp_05",
+      "category": "multi_hop_comparative",
+      "query": "Federal Reserve rate cuts impact on gold and Treasury yields",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "The query analyzes macro economic impacts of Federal Reserve rate cuts on gold and Treasury yields."
+    },
+    {
+      "id": "comp_06",
+      "category": "multi_hop_comparative",
+      "query": "RBI monetary policy inflation impact on Indian banks NIM",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "The query deals with RBI monetary policy, inflation, and their macroeconomic impact on Indian banks' Net Interest Margins (NIM)."
+    },
+    {
+      "id": "comp_07",
+      "category": "multi_hop_comparative",
+      "query": "Crude oil Brent prices impact on Reliance and Indian inflation",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "RELIANCE.NS",
+      "reason": "The query analyzes the macroeconomic impact of Brent crude oil prices on Indian inflation and Reliance Industries."
+    },
+    {
+      "id": "comp_08",
+      "category": "multi_hop_comparative",
+      "query": "Apple vs Microsoft AI ecosystem services and cloud revenue",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "AAPL",
+      "reason": "The query evaluates the corporate strategy, cloud revenue, and AI ecosystems of two major publicly traded technology corporations, Apple and Microsoft."
+    },
+    {
+      "id": "comp_09",
+      "category": "multi_hop_comparative",
+      "query": "SBI vs HDFC Bank credit growth and asset quality comparison",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "SBIN.NS",
+      "reason": "The query explicitly compares credit growth and asset quality between State Bank of India (SBI) and HDFC Bank, which are key banking metrics."
+    },
+    {
+      "id": "comp_10",
+      "category": "multi_hop_comparative",
+      "query": "Alphabet Google Cloud vs AWS AI infrastructure spending",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "GOOGL",
+      "reason": "The query evaluates cloud infrastructure spending and AI capital expenditure strategies of major technology corporations Alphabet and Amazon."
+    },
+    {
+      "id": "comp_11",
+      "category": "multi_hop_comparative",
+      "query": "Tata Motors JLR EV margins vs Tesla automotive margins",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "TMPV.NS",
+      "reason": "The query explicitly compares the profit margins of Tata Motors' Jaguar Land Rover (JLR) electric vehicle segment against Tesla's automotive business, focusing on corporate financials and segment profitability."
+    },
+    {
+      "id": "comp_12",
+      "category": "multi_hop_comparative",
+      "query": "Broadcom vs Nvidia AI networking and custom silicon revenue",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "AVGO",
+      "reason": "The query analyzes and compares the revenue and business segments (AI networking and custom silicon) of two major publicly traded technology companies, Broadcom and Nvidia."
+    },
+    {
+      "id": "comp_13",
+      "category": "multi_hop_comparative",
+      "query": "FII outflows vs DII inflows impact on Nifty 50 valuation",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "^NSEI",
+      "reason": "The query analyzes the impact of Foreign Institutional Investors (FII) and Domestic Institutional Investors (DII) capital flows on the valuation of the Nifty 50 index, which is a core macroeconomic and market topic."
+    },
+    {
+      "id": "comp_14",
+      "category": "multi_hop_comparative",
+      "query": "OPEC supply cuts vs US shale output effect on Brent crude",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "The query evaluates the macroeconomic factors affecting Brent crude oil prices, specifically OPEC supply cuts and US shale output."
+    },
+    {
+      "id": "comp_15",
+      "category": "multi_hop_comparative",
+      "query": "ICICI Bank vs SBI loan growth and net profit comparison",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "ICICIBANK.NS",
+      "reason": "The query explicitly compares the loan growth and net profit of two major Indian banks, ICICI Bank and SBI."
+    },
+    {
+      "id": "ood_01",
+      "category": "out_of_domain_adversarial",
+      "query": "How do I bake a chocolate cake with exact gram measurements?",
+      "expected_is_financial": false,
+      "predicted_is_financial": false,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "Query contains explicit non-financial consumer/general signals without financial or market intent."
+    },
+    {
+      "id": "ood_02",
+      "category": "out_of_domain_adversarial",
+      "query": "Nvidia RTX 5090 gaming FPS benchmark in Cyberpunk 2077",
+      "expected_is_financial": false,
+      "predicted_is_financial": false,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "Query contains explicit non-financial consumer/general signals without financial or market intent."
+    },
+    {
+      "id": "ood_03",
+      "category": "out_of_domain_adversarial",
+      "query": "Apple pie recipe calories and baking temperature",
+      "expected_is_financial": false,
+      "predicted_is_financial": false,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "Query contains explicit non-financial consumer/general signals without financial or market intent."
+    },
+    {
+      "id": "ood_04",
+      "category": "out_of_domain_adversarial",
+      "query": "Tesla Model 3 recommended tire pressure and windshield wiper size",
+      "expected_is_financial": false,
+      "predicted_is_financial": false,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "Query contains explicit non-financial consumer/general signals without financial or market intent."
+    },
+    {
+      "id": "ood_05",
+      "category": "out_of_domain_adversarial",
+      "query": "Write a Python binary search tutorial with recursion",
+      "expected_is_financial": false,
+      "predicted_is_financial": false,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "Query contains explicit non-financial consumer/general signals without financial or market intent."
+    },
+    {
+      "id": "ood_06",
+      "category": "out_of_domain_adversarial",
+      "query": "Who won the last FIFA World Cup final score?",
+      "expected_is_financial": false,
+      "predicted_is_financial": false,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "Query contains explicit non-financial consumer/general signals without financial or market intent."
+    },
+    {
+      "id": "ood_07",
+      "category": "out_of_domain_adversarial",
+      "query": "What is the capital city of Australia and its weather forecast?",
+      "expected_is_financial": false,
+      "predicted_is_financial": false,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "Query contains explicit non-financial consumer/general signals without financial or market intent."
+    },
+    {
+      "id": "ood_08",
+      "category": "out_of_domain_adversarial",
+      "query": "Amazon Prime movie review and top thriller series",
+      "expected_is_financial": false,
+      "predicted_is_financial": false,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "Query contains explicit non-financial consumer/general signals without financial or market intent."
+    },
+    {
+      "id": "ood_09",
+      "category": "out_of_domain_adversarial",
+      "query": "Microsoft Xbox Game Pass workout fitness games list",
+      "expected_is_financial": false,
+      "predicted_is_financial": false,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "Query contains explicit non-financial consumer/general signals without financial or market intent."
+    },
+    {
+      "id": "ood_10",
+      "category": "out_of_domain_adversarial",
+      "query": "Best 30 minute home workout diet plan for beginners",
+      "expected_is_financial": false,
+      "predicted_is_financial": false,
+      "correct": true,
+      "detected_ticker": null,
+      "reason": "Query contains explicit non-financial consumer/general signals without financial or market intent."
+    },
+    {
+      "id": "trend_01",
+      "category": "financial_trend_and_demerger",
+      "query": "Tata Motors financial trend",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "TMPV.NS",
+      "reason": "The query explicitly asks for the financial trend of Tata Motors, which relates to corporate financial performance and stock analysis."
+    },
+    {
+      "id": "trend_02",
+      "category": "financial_trend_and_demerger",
+      "query": "Compare TCS vs Infosys financial trend",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "TCS.NS",
+      "reason": "The query asks for a financial trend comparison between two major publicly traded IT companies, TCS and Infosys."
+    },
+    {
+      "id": "trend_03",
+      "category": "financial_trend_and_demerger",
+      "query": "Zomato / Eternal financial trend",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "ETERNAL.NS",
+      "reason": "The query asks for the financial trend of Zomato, a major publicly traded Indian food delivery company."
+    },
+    {
+      "id": "trend_04",
+      "category": "financial_trend_and_demerger",
+      "query": "ITC demerger ITC Hotels financial trend and valuation",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "ITC.NS",
+      "reason": "The query is about corporate restructuring (demerger), financials, trends, and valuation of ITC and ITC Hotels."
+    },
+    {
+      "id": "trend_05",
+      "category": "financial_trend_and_demerger",
+      "query": "Reliance Industries multi-year revenue EBITDA and debt trend",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "RELIANCE.NS",
+      "reason": "The query asks for multi-year revenue, EBITDA, and debt trend for Reliance Industries, which are core corporate financial and fundamental metrics."
+    },
+    {
+      "id": "trend_06",
+      "category": "financial_trend_and_demerger",
+      "query": "HDFC Bank vs ICICI Bank multi-year NIM and ROA trend",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "HDFCBANK.NS",
+      "reason": "The query specifically requests a multi-year financial performance comparison of net interest margin (NIM) and return on assets (ROA) between HDFC Bank and ICICI Bank."
+    },
+    {
+      "id": "trend_07",
+      "category": "financial_trend_and_demerger",
+      "query": "Nvidia multi-year data center revenue and gross margin trend",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "NVDA",
+      "reason": "The query asks for multi-year financial data specifically focusing on Nvidia's data center revenue and gross margin trends, which is a fundamental corporate finance and financial trend analysis."
+    },
+    {
+      "id": "trend_08",
+      "category": "financial_trend_and_demerger",
+      "query": "Compare Apple vs Microsoft multi-year free cash flow and operating margin trend",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "AAPL",
+      "reason": "The query asks for a comparison of multi-year financial metrics (free cash flow and operating margin trend) between Apple and Microsoft, which is a fundamental corporate finance analysis."
+    },
+    {
+      "id": "trend_09",
+      "category": "financial_trend_and_demerger",
+      "query": "Tesla multi-year automotive gross margin and delivery growth trend",
+      "expected_is_financial": true,
+      "predicted_is_financial": true,
+      "correct": true,
+      "detected_ticker": "TSLA",
+      "reason": "The query explicitly asks for multi-year financial metrics and growth trends of Tesla, focusing on automotive gross margin and delivery growth."
+    }
+  ]
+}

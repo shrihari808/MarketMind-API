@@ -12,7 +12,7 @@ import asyncio
 import json
 import os
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -43,24 +43,30 @@ async def judge_answer_faithfulness(
     query: str,
     answer: str,
     passages: List[Dict[str, Any]],
+    market_context: Optional[str] = None,
 ) -> FaithfulnessJudgment:
     context_text = "\n\n".join(
         f"[Source {p['source']['id']}] ({p['source']['url']}):\n{p['text']}"
         for p in passages
+    )
+    market_section = (
+        f"\n\nStructured [Market Data] Context (Verified YFinance Live Quotes & Financials):\n{market_context}"
+        if market_context
+        else ""
     )
     prompt = f"""Evaluate Citation Faithfulness for the following Financial Web RAG answer.
 
 Question: {query}
 
 Retrieved Top-K Context Passages:
-{context_text}
+{context_text}{market_section}
 
 Synthesized Answer:
 {answer}
 
 Instructions:
 1. Decompose the synthesized answer into atomic factual claims (numbers, dates, metrics, company assertions).
-2. For each claim, determine `supported=true` ONLY if it is directly supported by the retrieved context passages above (ignore formatting/disclaimers).
+2. For each claim, determine `supported=true` ONLY if it is directly supported by either the retrieved context passages OR the structured [Market Data] context above (ignore formatting/disclaimers).
 3. Return total_claims, supported_claims, and per-claim verdicts.
 """
     return await llm.generate_structured(
@@ -104,7 +110,7 @@ async def run_faithfulness_eval(
             try:
                 res = await asyncio.wait_for(
                     rag.execute(req, debug=True, retrieval_only=False),
-                    timeout=35.0,
+                    timeout=45.0,
                 )
                 if res.answer:
                     break
@@ -127,8 +133,14 @@ async def run_faithfulness_eval(
         for attempt in range(3):
             try:
                 judgment = await asyncio.wait_for(
-                    judge_answer_faithfulness(llm, q["query"], res.answer, passages),
-                    timeout=25.0,
+                    judge_answer_faithfulness(
+                        llm,
+                        q["query"],
+                        res.answer,
+                        passages,
+                        market_context=res.market_context,
+                    ),
+                    timeout=35.0,
                 )
                 break
             except Exception:

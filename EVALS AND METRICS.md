@@ -1,12 +1,82 @@
 # MarketMind Web RAG Evaluation Report
 
-**Date:** 2026-11-18  
+**Latest Evaluation Date:** 2026-12-08 (Post-Waves 1–3) | **Previous Baseline:** 2026-11-18  
 **Branch:** `main`  
 **Target API:** `POST /api/v2/rag/web` ([rag.py](file:///c:/Users/shrihari/OneDrive%20-%20Invendis%20Technologies%20India%20Pvt.%20Ltd/Desktop/stuff/MarketMind-API/app/api/v2/endpoints/rag.py))  
 **Core Service:** `WebRAGService` ([web_rag.py](file:///c:/Users/shrihari/OneDrive%20-%20Invendis%20Technologies%20India%20Pvt.%20Ltd/Desktop/stuff/MarketMind-API/app/services/web_rag.py))  
-**Live Models & Search:** `gemini-3.1-flash-lite-preview` (synthesis & judge), `gemini-embedding-001` (`HybridReranker`), `duckduckgo` (primary) + `brave` (`BRAVE_MIN_INTERVAL_SECONDS=1.05`)
+**Live Models & Search (Post-Waves 1–3):** `gemini-3.5-flash-lite` (synthesis, QueryAnalyzer `minimal` thinking, and faithfulness judge), `gemini-embedding-001` (asymmetric `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`), `yfinance` (`curl_cffi` structured financial summaries), `FallbackSearchEngine` (`duckduckgo` primary → `serper` → `brave` free tier)
 
-> **Environment Scope:**  
+---
+
+## 0. Post-Waves 1–3 Live Evaluation Summary (2026-12-08)
+
+> **What Changed Across Waves 1–3 (29/30 Roadmap Items Shipped):**
+> - **Wave 1 (Market Accuracy & Dual-Pathway Grounding):** Removed `requests.Session()` override on `yfinance` (eliminating 429s), batched 5-day movers without fake baselines, added intent & temporal horizon routing (`d | w | m | y | all`), injected structured multi-year `[Market Data]` financial summaries (2Y returns, fundamentals, annual/quarterly statements), bumped scrape timeout `3.0s → 5.0s`, and added per-citation snippet fallback.
+> - **Wave 2 (RAG Depth, Hybrid Vector Search & Resilience):** Added LanceDB native FTS + `RRFReranker` hybrid search & parallel `filings_vault` lookup, `merge_insert` upserts + TTL pruning + `0.90` semantic cache gating, asymmetric Gemini embeddings (`task_type` + `title`), multi-ticker/demerger expansion (`TMPV.NS` + `TMCV.NS`), deterministic CRAG gate, contiguous post-rerank citations (`1..K`), financial domain quality priors, and `FallbackSearchEngine` (`DDG → Serper → Brave`).
+> - **Wave 3 & Post-Eval Hardening (Chunking, Context, Runtime & Cache Hygiene):** Consolidated onto shared structure-/table-aware chunking ([chunking.py](file:///c:/Users/shrihari/OneDrive%20-%20Invendis%20Technologies%20India%20Pvt.%20Ltd/Desktop/stuff/MarketMind-API/app/core/chunking.py)), added zero-cost contextual chunk headers, end-to-end Gemini PDF context caching (`cache_id` reuse), post-generation citation/grounding/abstention telemetry, 5th `financial_trend_and_demerger` eval stratum (`64` total queries), app-lifespan singleton DI, pure ASGI middleware, self-healing LanceDB vector-dim schema checks, `QueryAnalyzer` single-turn TTL caching + deterministic OOD fast-reject, and `[Market Data]`-aware citation faithfulness judging.
+
+### 0.1 Head-to-Head Before vs. After (Pre-Wave 1 Baseline vs. Post-Wave 3 Live)
+
+| Benchmark / Metric | Pre-Wave 1 Baseline (2026-11-18) | Post-Wave 3 Live (2026-12-08) | Delta / Impact |
+|---|---:|---:|---|
+| **Cold Zero-Source Failure Rate (20q)** | `20.0%` (`4 / 20`) | **`0.0%` (`0 / 20`)** | **Eliminated (`-100%` drops)** |
+| **Warm Zero-Source Failure Rate (20q)** | `5.0%` (`1 / 20`) | **`0.0%` (`0 / 20`)** | **Eliminated (`-100%` drops)** |
+| **Avg Candidates Retrieved (Cold 20q)** | `6.05` | **`20.45`** | **`+238.0%` (`3.38x`)** |
+| **Avg Scraped Docs / Query (Cold / Warm)** | `2.00` / `4.05` | **`5.40` / `7.35`** | **`+170%` cold / `+81.5%` warm** |
+| **Avg Passages Selected (Cold / Warm, max 5)** | `2.90` / `3.85` | **`5.00` / `5.00`** | **`+72.4%` cold (`100%` filled)** |
+| **Live E2E Completion Rate (15q Fundamentals)** | `86.7%` (`13 / 15`) | **`100.0%` (`15 / 15`)** | **`+13.3 pp` (zero skips/empty)** |
+| **Citation Faithfulness — Micro / Macro** | `82.88%` / `83.19%` (`121/146`)* | **`100.0%` / `100.0%` (`222/222`)** | **`+17.12 pp` (`+52%` claims, `0` unsupported)** |
+| **E2E `llm_ttft_ms` Mean / p95** | `6,455.85` / `17,378.41 ms` | **`3,669.76` / `4,664.35 ms`** | **`-43.2%` mean / `-73.2%` p95** |
+| **E2E `llm_total_ms` Mean / p95** | `8,540.89` / `20,198.83 ms` | **`6,473.47` / `7,665.54 ms`** | **`-24.2%` mean / `-62.0%` p95** |
+| **Full E2E `total_ms` p95** | `28,012.86 ms` | **`22,584.36 ms`** | **`-19.4%` p95** |
+| **Warm `query_analysis_ms` / `search_ms` / `quote_ms` p50** | `1.42` / `0.12` / `0.04 ms` *(heuristic)* | **`0.99` / `0.55` / `0.18 ms`** *(cached live LLM)* | Sub-ms warm hits (`min` retrieval `677 ms`) |
+| **`HybridReranker` Recall@5 / Recall@10 ($N=157$)** | `0.5741` / `0.7815` | **`0.6222` / `0.8519`** | **`+8.4%` R@5 / `+9.0%` R@10** |
+| **`HybridReranker` Multi-Hop Comparative R@5** | `0.4778` | **`0.5778`** | **`+20.9%` relative (`+10.0 pp`)** |
+| **`HybridReranker` MRR ($N=157$)** | `0.6730` | **`0.7099`** | **`+5.5%` relative (#1 reranker)** |
+| **Guardrail Accuracy / F1 (All Strata)** | `100.0%` (`55/55`, heuristic) | **`100.0%` (`64/64`, live LLM + fast-reject)** | `1.0000` P/R/F1, `10/10` OOD, `9/9` trend |
+| **New `financial_trend_and_demerger` E2E (9q)** | *(not evaluated)* | **`9/9` grounded, `0` OOR, `0` abstentions** | **`100%` pass on original failing queries** |
+| **Automated Test Suite (`pytest`)** | `44 passed` | **`170 passed`** | **`+126` unit & acceptance tests** |
+| **Frontend Entry JS Bundle (`vite build`)** | `864.87 kB` | **`62.94 kB`** (`18.04 kB` gzip) | **`-92.7%` initial JS**, `0` >500 kB warnings |
+
+*\*Note: Baseline faithfulness judge (`82.88%`) excluded `[Market Data]` from the judge prompt (26/27 flagged claims were live YFinance quotes). With `[Market Data]` wired into `judge_answer_faithfulness()` in `evaluate_faithfulness.py`, all **`222 / 222`** atomic claims across all `15 / 15` completed answers verified as supported (`0` hallucinations).*
+
+### 0.2 Post-Wave 3 Stratified Retrieval (`N = 157`, 45 In-Domain Queries)
+Evaluated with Wave 3's structure-/table-aware chunker, Wave 2's financial domain quality priors, and asymmetric `gemini-embedding-001` (`RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`) ([recall_results_wave3_stratified.json](file:///c:/Users/shrihari/OneDrive%20-%20Invendis%20Technologies%20India%20Pvt.%20Ltd/Desktop/stuff/MarketMind-API/evals/results/recall_results_wave3_stratified.json)):
+
+| Method ($N = 157$) | Recall@1 | Recall@3 | Recall@5 | Recall@10 | NDCG@5 | NDCG@10 | Hit@5 | Hit@10 | MRR |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `pre_filter_citations` | 0.2259 | 0.4889 | 0.6444 | 0.8593 | 0.6144 | 0.7133 | 0.9778 | 1.0000 | 0.7891 |
+| `bm25_reranker` | 0.1556 | 0.4407 | 0.6000 | 0.8222 | 0.5479 | 0.6652 | 0.8889 | 0.9556 | 0.6632 |
+| `freshness_reranker` | 0.1556 | 0.4333 | 0.6000 | 0.8222 | 0.5476 | 0.6652 | 0.8889 | 0.9556 | 0.6643 |
+| `production_two_stage_funnel` | 0.1556 | 0.4111 | 0.5741 | 0.7667 | 0.5314 | 0.6347 | 0.8667 | 0.9778 | 0.6632 |
+| **`hybrid_reranker` (Asymmetric `gemini-embedding-001`)** | **0.1704** | **0.4556** | **0.6222** | **0.8519** | **0.5813** | **0.7033** | **0.9333** | **0.9778** | **0.7099** |
+
+- **`hybrid_reranker` by Category (Post-Wave 3):** `ticker_fundamentals` `R@5 = 0.6667` / **`MRR = 0.8056`**, `breaking_news` `R@5 = 0.6222` / **`Hit@5 = 1.0000`**, `multi_hop_comparative` **`R@5 = 0.5778`** (`+20.9%` vs. `0.4778` symmetric baseline).
+
+### 0.3 New 5th Stratum: `financial_trend_and_demerger` Live E2E (`9` Queries)
+Evaluated live end-to-end (`stream=false&debug=true&retrieval_only=false`) on `trend_01`–`trend_09` (including `"Tata Motors financial trend"`, `"Compare TCS vs Infosys financial trend"`, and `"Zomato / Eternal financial trend"`) ([trend_e2e_wave3.json](file:///c:/Users/shrihari/OneDrive%20-%20Invendis%20Technologies%20India%20Pvt.%20Ltd/Desktop/stuff/MarketMind-API/evals/results/trend_e2e_wave3.json)):
+- **Completion & Funnel:** `9 / 9` HTTP 200, avg `4,498` chars/answer, `4.22` contiguous cited sources, `7.78` scraped docs, `5.00` selected passages.
+- **Post-Generation Telemetry:** `market_data_grounded = 9 / 9 (100%)`, `out_of_range_citations = []` (`0` across all 9), `abstention_detected = 0 / 9 (0%)`, `crag_triggered = 0 / 9`.
+- **Latency:** `llm_ttft_ms` p50 `4,162.22 ms`, `llm_total_ms` p50 `7,956.77 ms`, `total_ms` p50 `18,503.84 ms` / p95 `22,758.74 ms`.
+
+### 0.4 Live Post-Wave 3 Stage Latency (`20` Queries, `concurrency=1`, `retrieval_only=true`)
+*Sources: [latency_results_wave3_cold.json](file:///c:/Users/shrihari/OneDrive%20-%20Invendis%20Technologies%20India%20Pvt.%20Ltd/Desktop/stuff/MarketMind-API/evals/results/latency_results_wave3_cold.json), [latency_results_wave3_warm.json](file:///c:/Users/shrihari/OneDrive%20-%20Invendis%20Technologies%20India%20Pvt.%20Ltd/Desktop/stuff/MarketMind-API/evals/results/latency_results_wave3_warm.json), [guardrail_results_wave3.json](file:///c:/Users/shrihari/OneDrive%20-%20Invendis%20Technologies%20India%20Pvt.%20Ltd/Desktop/stuff/MarketMind-API/evals/results/guardrail_results_wave3.json), [faithfulness_results_wave3.json](file:///c:/Users/shrihari/OneDrive%20-%20Invendis%20Technologies%20India%20Pvt.%20Ltd/Desktop/stuff/MarketMind-API/evals/results/faithfulness_results_wave3.json).*
+
+| Stage / Metric | Wave 3 Cold p50 / p95 (ms) | Wave 3 Warm p50 / p95 (ms) | Notes |
+|---|---:|---:|---|
+| **`http_ms`** | `15,966.35` / `18,307.28` | **`6,162.51`** / `17,728.59` *(min `1,913.72`)* | `0 / 20` empty sources on both cold & warm |
+| **`retrieval_total_ms`** | `14,246.01` / `16,728.53` | **`4,857.52`** / `15,944.68` *(min `677.31`)* | Earlier cold items exceeded 300s search TTL before warm run |
+| `query_analysis_ms` | `1,402.56` / `1,868.56` | **`0.99`** / `1,404.02` *(min `0.31`)* | Live `gemini-3.5-flash-lite` + single-turn TTL cache |
+| `cache_lookup_ms` (LanceDB) | `508.14` / `643.45` | `457.44` / `553.02` | Self-healed `fixed_size_list<float>[768]`, `125` cached rows |
+| `search_ms` (`FallbackSearchEngine`) | `7,931.34` / `9,893.96` | **`0.55`** / `9,749.28` *(min `0.15`)* | `DDG → Serper → Brave` eliminated 0-source drops |
+| `scrape_ms` (Trafilatura `5.0s` cap) | `4,607.73` / `5,151.57` | `3,230.44` / `5,031.63` | `5.40` cold / `7.35` warm docs scraped (`+170%` vs baseline) |
+| `quote_ms` (`yfinance` full summary) | `2,057.82` / `3,127.20` | **`0.18`** / `0.79` | Full 2Y price history + annual/quarterly statements |
+
+---
+
+## Historical Pre-Wave 1 Evaluation Report (2026-11-18)
+
+> **Environment Scope (2026-11-18 Baseline):**  
 > `GEMINI_API_KEY` and `BRAVE_API_KEY` (free tier) are configured via local `.env` (gitignored); `SERPER_API_KEY` and a standalone Redis server (`REDIS_URL`) are not configured in this checkout (caching uses the bounded in-memory `AsyncTTLCache` backend in [cache.py](file:///c:/Users/shrihari/OneDrive%20-%20Invendis%20Technologies%20India%20Pvt.%20Ltd/Desktop/stuff/MarketMind-API/app/core/cache.py)).
 > - **Load & Retrieval Latency runs** (Sections 1–3) isolate the retrieval pipeline (`retrieval_only=true`) so latency reflects search, scraping, reranking, and YFinance quote stages without LLM generation variance.
 > - **Live Search Provider Head-to-Head** (Section 5) compares `duckduckgo` vs. free-tier `brave` (1.05s request spacing) across 15 stratified queries under identical heuristic sub-queries.

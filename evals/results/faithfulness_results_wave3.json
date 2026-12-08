@@ -1,0 +1,1792 @@
+{
+  "summary": {
+    "status": "completed",
+    "evaluated_queries": 15,
+    "total_claims": 222,
+    "supported_claims": 222,
+    "micro_citation_faithfulness": 1.0,
+    "macro_citation_faithfulness": 1.0
+  },
+  "records": [
+    {
+      "id": "fund_01",
+      "category": "ticker_fundamentals",
+      "query": "Nvidia data center gross margin valuation multiples",
+      "faithfulness": 1.0,
+      "total_claims": 5,
+      "supported_claims": 5,
+      "llm_ttft_ms": 3766.01,
+      "llm_total_ms": 7045.43,
+      "total_ms": 20737.91,
+      "verdicts": [
+        {
+          "claim": "NVIDIA is trading at USD 130.87 with a drawdown of -46.14% from its 2-year high.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data context."
+        },
+        {
+          "claim": "Data center segment accounts for over 87% of total revenue.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1."
+        },
+        {
+          "claim": "Annual revenue reached USD 215.94B for the fiscal year ending January 31, 2026.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data income statement."
+        },
+        {
+          "claim": "Gross margin stands at 74.92% with operating margin at 66.08%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data key fundamentals."
+        },
+        {
+          "claim": "Wall Street maintains a consensus Buy rating with an analyst target mean of USD 236.59.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data."
+        }
+      ]
+    },
+    {
+      "id": "fund_02",
+      "category": "ticker_fundamentals",
+      "query": "Reliance Industries Jio ARPU retail EBITDA margin",
+      "faithfulness": 1.0,
+      "total_claims": 19,
+      "supported_claims": 19,
+      "llm_ttft_ms": 2854.52,
+      "llm_total_ms": 5518.32,
+      "total_ms": 19053.87,
+      "verdicts": [
+        {
+          "claim": "Trading at INR 1,327.10 with a market capitalization of INR 1,795,894.44 Cr and a trailing P/E of 21.87",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly verified against the structured Market Data context."
+        },
+        {
+          "claim": "Jio ARPU stands between INR 215.6 and INR 218.8",
+          "supported": true,
+          "supporting_source_ids": [
+            1,
+            4
+          ],
+          "rationale": "Source 1 states Rs.218.8 as ARPU, and Source 4 states ARPU rising to Rs 215.6."
+        },
+        {
+          "claim": "Year-on-year organic growth of approximately 3.5% driven by an improving customer mix and higher data usage rather than immediate tariff hikes",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Source 1 notes 3.5% growth year-on-year in ARPU without any tariff increases, driven by customers consuming more and customer mix improving."
+        },
+        {
+          "claim": "Average data consumption has scaled to 44.2 GB per user per month (a 14% YoY increase)",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Source 1 states average data consumption has gone up to 44.2 GB per user per month, a 14% growth year-on-year."
+        },
+        {
+          "claim": "Total network data traffic reaching 71.3 billion GB",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Source 1 states 71.3 billion GB on the network."
+        },
+        {
+          "claim": "Jio's total subscriber base has surpassed 533 million",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Source 4 states the subscriber base crossed 533 million."
+        },
+        {
+          "claim": "Over 285 million True5G users",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Source 4 states including 285 million Jio True5G users."
+        },
+        {
+          "claim": "30 million connected home broadband subscribers",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Source 1 states 30 million homes we have now connected with our broadband offering."
+        },
+        {
+          "claim": "JPL operating revenues reaching INR 40,475 Crores (up 11.4% YoY)",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Source 1 states operating revenues of Rs.40,475 Crores, 11.4% year-on-year increase."
+        },
+        {
+          "claim": "EBITDA expanding 16.6% YoY to INR 21,879 Crores",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Source 1 states EBITDA showed 16.6% year-on-year increase at Rs.21,879 Crores."
+        },
+        {
+          "claim": "Driving EBITDA margins up by nearly 200 basis points to 58.1%",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Source 1 states EBITDA margin improved by almost 200 basis points to 58.1%."
+        },
+        {
+          "claim": "Capital expenditures have begun to taper down as nationwide 5G and UBR core network deployments approach completion",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Source 1 states capex has started tapering down, having completed 5G deployment and UBR core network across the country."
+        },
+        {
+          "claim": "Reliance Retail reported an EBITDA margin of 8.3%",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Source 3 states EBITDA margin of 8.3% for RRVL."
+        },
+        {
+          "claim": "Reflecting a minor moderation of 30 basis points year-on-year",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Source 3 states margin moderation of 30 bps."
+        },
+        {
+          "claim": "Q1 FY27 revenue reaching INR 90,408 crore",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Source 4 states Q1 FY27 revenue to Rs 90,408 crore."
+        },
+        {
+          "claim": "Annual revenue reached INR 1,057,219.00 Cr for the fiscal period ending March 31, 2026",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly verified against the structured Market Data annual income statement."
+        },
+        {
+          "claim": "Operating income at INR 121,377.00 Cr and net income at INR 80,775.00 Cr for fiscal period ending March 31, 2026",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly verified against the structured Market Data annual income statement."
+        },
+        {
+          "claim": "Forward P/E of 18.10, operating margin of 11.22%, gross margin of 32.00%",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly verified against the structured Market Data context."
+        },
+        {
+          "claim": "Debt-to-equity is maintained at a manageable 44.33, backed by a free cash flow profile of INR 11,866.13 Cr",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly verified against the structured Market Data context."
+        }
+      ]
+    },
+    {
+      "id": "fund_03",
+      "category": "ticker_fundamentals",
+      "query": "TCS operating margin attrition free cash flow",
+      "faithfulness": 1.0,
+      "total_claims": 11,
+      "supported_claims": 11,
+      "llm_ttft_ms": 4640.38,
+      "llm_total_ms": 7427.75,
+      "total_ms": 20901.08,
+      "verdicts": [
+        {
+          "claim": "TCS trades at INR 2,667.10, with a day change of +INR 9.10 (+0.34%) and a day range of INR 2,609.0 to INR 2,702.8.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data context."
+        },
+        {
+          "claim": "The stock has a 52-week range of INR 1,976.8 to INR 3,350.0 and a 2-year high of INR 4,164.09 with a drawdown of -35.95%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data context."
+        },
+        {
+          "claim": "Multi-horizon price returns are: 1M: +6.75%, 3M: +21.43%, 6M: +26.24%, YTD: -13.79%, 1Y: -14.04%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data context."
+        },
+        {
+          "claim": "The consensus recommendation is 'buy' with an analyst target mean of INR 2,420.27.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data context."
+        },
+        {
+          "claim": "TCS has an operating margin (ttm) of 24.59% and external industry analyses track margins near 24.3%.",
+          "supported": true,
+          "supporting_source_ids": [
+            1,
+            5
+          ],
+          "rationale": "Supported by Market Data, Source 1, and Source 5."
+        },
+        {
+          "claim": "FY 2026 Revenue is INR 267,021.00 Cr, Operating Income INR 67,022.00 Cr, and Net Income INR 49,210.00 Cr.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data annual income statement."
+        },
+        {
+          "claim": "FY 2025, FY 2024, and FY 2023 annual income statement figures match the provided market data.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data annual income statement."
+        },
+        {
+          "claim": "For the quarter ended September 30, 2026, TCS posted revenue of INR 73,188.00 Cr, operating income of INR 17,553.00 Cr, and net income of INR 13,884.00 Cr.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data quarterly income statement."
+        },
+        {
+          "claim": "TCS has a return on equity (ROE) of 45.57% and a debt-to-equity ratio of 9.83.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data key fundamentals."
+        },
+        {
+          "claim": "Free cash flow stands at INR 39,459.75 Cr (or approx INR 394.6B levered free cash flow ttm).",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Market Data and Source 1."
+        },
+        {
+          "claim": "Operating cash flows are reported at over INR 529.5B ttm.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1."
+        }
+      ]
+    },
+    {
+      "id": "fund_04",
+      "category": "ticker_fundamentals",
+      "query": "Apple services segment gross margin share buyback",
+      "faithfulness": 1.0,
+      "total_claims": 14,
+      "supported_claims": 14,
+      "llm_ttft_ms": 3199.79,
+      "llm_total_ms": 5427.19,
+      "total_ms": 17920.81,
+      "verdicts": [
+        {
+          "claim": "Apple Inc. (AAPL) trades at USD 349.46.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Structured Market Data (Live Price: USD 349.46)."
+        },
+        {
+          "claim": "Market capitalization of USD 5.08 trillion.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Structured Market Data (Market Cap: USD 5.08T)."
+        },
+        {
+          "claim": "Trailing Free Cash Flow of USD 105.66 billion.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Structured Market Data (Free Cash Flow: USD 105.66B)."
+        },
+        {
+          "claim": "Active installed base exceeding 2.5 billion devices.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1 stating the installed base exceeded 2.5 billion active devices."
+        },
+        {
+          "claim": "In FY2025, Services segment generated $82.31 billion in gross profit on $109.16 billion of revenue.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1 (Services gross margin: $82.31 billion on $109.16 billion revenue)."
+        },
+        {
+          "claim": "Translating to a record 75.4% gross margin.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1 (75.4% gross margin)."
+        },
+        {
+          "claim": "Services profitability expanding from 70.8% in FY2023 to 73.9% in FY2024, and reaching 75.4% in FY2025.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1 gross margin table."
+        },
+        {
+          "claim": "Products gross margin sat at 36.8% in FY2025.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1 table (Products FY2025: 36.8%)."
+        },
+        {
+          "claim": "In the first nine months of fiscal 2026, Services generated $70.0 billion of gross margin on $91.7 billion of revenue.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        },
+        {
+          "claim": "For the specific fiscal third quarter ended June 27, 2026, Services net sales reached $30.7 billion.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        },
+        {
+          "claim": "Yielding a gross margin of $23.2 billion for Services in the June quarter.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        },
+        {
+          "claim": "Services accounted for 26.2% of total revenue in FY2025 and contributed 42.2% of total gross profit dollars.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1."
+        },
+        {
+          "claim": "During the first nine months of fiscal 2026, Apple deployed $62 billion on share repurchases.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        },
+        {
+          "claim": "Over the same nine-month period in fiscal 2026, the company also paid $11.8 billion in dividends and dividend equivalents.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        }
+      ]
+    },
+    {
+      "id": "fund_05",
+      "category": "ticker_fundamentals",
+      "query": "HDFC Bank net interest margin ROE asset quality",
+      "faithfulness": 1.0,
+      "total_claims": 10,
+      "supported_claims": 10,
+      "llm_ttft_ms": 4720.29,
+      "llm_total_ms": 7235.12,
+      "total_ms": 21951.35,
+      "verdicts": [
+        {
+          "claim": "HDFC Bank stock trades at INR 870.90 with a day change of +0.43% and day range of 867.05 - 877.95.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the structured Market Data."
+        },
+        {
+          "claim": "Short-term returns include +10.49% (1M) and +26.75% (3M), with YTD at -10.68%, 1Y at -11.74%, and trading 13.25% below its 2-year high of INR 1003.90.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the structured Market Data."
+        },
+        {
+          "claim": "Valuation metrics include a trailing P/E of 19.04, forward P/E of 14.20, P/B of 2.21, and EPS of INR 45.75.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the structured Market Data."
+        },
+        {
+          "claim": "Post-merger integration with HDFC Ltd. caused temporary pressure on Net Interest Margins, dropping from ~4.1% to a recent NIM of 3.16%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Source 1 (NIM of 3.16%) and Source 3 (NIM dropped from ~4.1%)."
+        },
+        {
+          "claim": "Net Interest Income grew 9.7% YoY to Rs. 34,620 crore, with advances up 16% to Rs. 32.20 lakh crore and deposits up nearly 19% to Rs. 33.27 lakh crore.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Source 1."
+        },
+        {
+          "claim": "NIM is expected to recover toward 3.4% to 3.9% over the medium term.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Source 1 (recover towards 3.4%) and Source 3 (recover toward 3.7-3.9%)."
+        },
+        {
+          "claim": "Current Return on Equity is 11.00%, with a profit margin of 26.53% and operating margin of 36.60%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the structured Market Data."
+        },
+        {
+          "claim": "Pre-merger ROE was around 18.3%, dropping post-merger to 10.8% - 11.0%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Source 3 (ROE fell from 18.3% to 10.8%) and Market Data (ROE 11.00%)."
+        },
+        {
+          "claim": "Gross NPAs are 1.11% (or ~1.2-1.4%) and net NPAs are 0.37%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Source 1 (Gross NPAs 1.11%, net NPAs 0.37%) and Source 3 (gross bad loans ~1.2-1.4%)."
+        },
+        {
+          "claim": "CASA ratio is maintained at 31.6%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Source 1."
+        }
+      ]
+    },
+    {
+      "id": "fund_06",
+      "category": "ticker_fundamentals",
+      "query": "Tesla automotive gross margin excluding regulatory credits",
+      "faithfulness": 1.0,
+      "total_claims": 15,
+      "supported_claims": 15,
+      "llm_ttft_ms": 3624.61,
+      "llm_total_ms": 6421.72,
+      "total_ms": 16647.15,
+      "verdicts": [
+        {
+          "claim": "Tesla trades at USD 368.12 with a daily gain of +USD 2.87 (+0.79%) and a day range of USD 357.70 to USD 371.60.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the structured Market Data section."
+        },
+        {
+          "claim": "Multi-horizon performance indicates a 1-month return of +2.76%, a YTD contraction of -18.14%, and a 1-year return of -19.09%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the structured Market Data section."
+        },
+        {
+          "claim": "Tesla exhibits a corporate gross margin of 19.29% and an operating margin of 3.40%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the structured Market Data section."
+        },
+        {
+          "claim": "In Q3 2026, automotive gross margin excluding regulatory credits recovered to 18.1% compared to 15.4% in the corresponding period of 2025.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5 table data."
+        },
+        {
+          "claim": "Total deliveries in Q3 2026 reached 486,532 units, yielding a quarterly gross profit of $5.49 billion and operating income of $718 million.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5 table data."
+        },
+        {
+          "claim": "In Q2 2026, automotive gross margin excluding regulatory credits compressed to 16.3%, down 290 basis points sequentially from Q1 2026.",
+          "supported": true,
+          "supporting_source_ids": [
+            2,
+            4
+          ],
+          "rationale": "Supported by Source 2 and Source 4 stating the 16.3% figure and the 290 basis points sequential drop."
+        },
+        {
+          "claim": "Tesla posted record second-quarter deliveries of 480,126 vehicles and total automotive revenues of $20.5 billion in Q2 2026.",
+          "supported": true,
+          "supporting_source_ids": [
+            2,
+            3,
+            4
+          ],
+          "rationale": "Supported by Sources 2, 3, and 4 regarding deliveries and automotive revenues."
+        },
+        {
+          "claim": "In Q1 2026, the ex-credit automotive gross margin stood at 19.2%.",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Directly supported by Source 4."
+        },
+        {
+          "claim": "Regulatory credits remain a high-margin revenue stream that can skew headline profitability.",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Supported by Source 3 mentioning regulatory credits affect reported earnings and high-quality signals."
+        },
+        {
+          "claim": "Global vehicle supply days decreased from 27 days to 15 days in mid-2026.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Directly supported by Source 2."
+        },
+        {
+          "claim": "Tesla deployed tactical pricing adjustments, low-cost financing, and purchase incentives to stimulate demand and clear inventory.",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Supported by Source 3 mentioning discounts, lower-cost financing, free charging, or other incentives."
+        },
+        {
+          "claim": "Operating income stood at $718 million in Q3 2026.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "Tesla's automotive gross margin excluding regulatory credits demonstrated tactical recovery to 18.1% in Q3 2026 after bottoming at 16.3% in Q2 2026.",
+          "supported": true,
+          "supporting_source_ids": [
+            2,
+            4,
+            5
+          ],
+          "rationale": "Supported by Sources 2, 4, and 5."
+        }
+      ]
+    },
+    {
+      "id": "fund_07",
+      "category": "ticker_fundamentals",
+      "query": "Microsoft Azure cloud revenue capex operating income",
+      "faithfulness": 1.0,
+      "total_claims": 5,
+      "supported_claims": 5,
+      "llm_ttft_ms": 4303.57,
+      "llm_total_ms": 8220.37,
+      "total_ms": 21236.21,
+      "verdicts": [
+        {
+          "claim": "Microsoft trades at USD 458.57",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly matches the Structured Market Data live price."
+        },
+        {
+          "claim": "Azure and other cloud services revenue grew 43% year-over-year in Q4 FY26",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Supported by Source 3 stating Azure and other cloud services grew 43% in FY2026 Q4."
+        },
+        {
+          "claim": "In Q1 FY27, total capex expanded to $45.2 billion",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Supported by Source 4 stating Q1 FY27 capital expenditures totaled $45.2 billion."
+        },
+        {
+          "claim": "Calendar 2026 capex is guided to approximately $170 billion to $175 billion",
+          "supported": true,
+          "supporting_source_ids": [
+            1,
+            4
+          ],
+          "rationale": "Supported by Source 1 ($175B) and Source 4 (~$170B)."
+        },
+        {
+          "claim": "Operating income for Q1 FY27 rose 21% year-over-year to $45.915 billion",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2 stating operating income grew 21% to $45.915 billion."
+        }
+      ]
+    },
+    {
+      "id": "fund_08",
+      "category": "ticker_fundamentals",
+      "query": "Infosys EBIT margin constant currency revenue guidance",
+      "faithfulness": 1.0,
+      "total_claims": 15,
+      "supported_claims": 15,
+      "llm_ttft_ms": 3402.56,
+      "llm_total_ms": 5216.32,
+      "total_ms": 17295.67,
+      "verdicts": [
+        {
+          "claim": "Infosys Limited (INFY.NS) is trading at INR 1,228.90, reflecting a day change of +INR 8.90 (+0.73%).",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the structured Market Data context showing Live Price of INR 1228.90 and day change (+8.90 / +0.73%)."
+        },
+        {
+          "claim": "Key valuation and operational metrics include a trailing P/E of 16.36, a forward P/E of 15.41, an operating margin of 22.28%, and an ROE of 29.95%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Key Fundamentals section in the structured Market Data context."
+        },
+        {
+          "claim": "Multi-horizon returns show a 1-month gain of +4.02% and a 3-month gain of +21.45%, despite a year-to-date drawdown of -21.20% and a 1-year return of -20.27%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Multi-Horizon Price Returns in the structured Market Data context."
+        },
+        {
+          "claim": "Following the Q2 FY27 earnings announcement in October 2026, Infosys updated its full-year guidance framework for fiscal year 2027.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1 outlining Q2 FY27 earnings and guidance updates in October 2026."
+        },
+        {
+          "claim": "Constant Currency (CC) Revenue Growth Guidance: Lowered to 1.0% \u2013 2.0% (revised down from its earlier projection of 1.5% \u2013 3.0% / 1.5% \u2013 3.5%).",
+          "supported": true,
+          "supporting_source_ids": [
+            1,
+            2
+          ],
+          "rationale": "Supported by Source 1 (lowered to 1-2% from 1.5-3%) and Source 2 (mentioning earlier 1.5% to 3.5%)."
+        },
+        {
+          "claim": "Management cited a softer-than-expected second quarter, subdued volumes, ongoing pricing pressure, and higher enterprise productivity expectations as the primary reasons for the top-line revision.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 citing a softer Q2, subdued volumes, pricing pressure, and higher productivity expectations."
+        },
+        {
+          "claim": "Weakness in discretionary spending verticals such as retail and high-tech also contributed to the cautious revenue outlook.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 stating weakness in retail and high tech where discretionary spending is lower than expected."
+        },
+        {
+          "claim": "EBIT Margin / Operating Margin Guidance: Maintained at 20.0% \u2013 22.0%.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 stating operating margin guidance is maintained at 20-22%."
+        },
+        {
+          "claim": "Despite top-line headwinds and margin pressures from employee compensation and post-sales customer support (which had a 70 bps impact), management has held the operating margin band steady.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 mentioning employee compensation, post-sales customer support (70 bps impact), and maintained margin guidance."
+        },
+        {
+          "claim": "Infosys reported an EBIT margin of 21.0% for the September 2026 quarter, compared to 21.1% in the June 2026 quarter.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 stating EBIT margin was 21% vs 21.1% in the June quarter."
+        },
+        {
+          "claim": "Cost-efficiency initiatives under Project Maximus continue to play a crucial role in protecting profitability, offsetting headwinds from compensation adjustments, pricing pressures, and a 20-bps impact from recent acquisitions.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 detailing Project Maximus offsetting impacts, including 20 bps from acquisitions."
+        },
+        {
+          "claim": "Currency benefits (40 bps) and calendar/working days (20 bps) further supported margins during the quarter.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 stating currency benefits of 40 bps and 20 bps from calendar/working days."
+        },
+        {
+          "claim": "Artificial Intelligence services are scaling rapidly, with AI revenue accounting for 10.5% of total revenue (up from 8.2% in Q1), growing 29% sequentially across all six core areas of its AI strategy.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 stating AI revenue accounted for 10.5% (up from 8.2% in Q1), growing 29% sequentially across all six areas."
+        },
+        {
+          "claim": "Infosys has trimmed its FY27 constant currency revenue growth guidance to 1%\u20132% amid persistent pricing pressure and sluggish discretionary spending in select verticals like retail and high-tech.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Synthesized summary supported by the specific details in Source 1."
+        },
+        {
+          "claim": "However, management has successfully defended its profitability outlook, maintaining its EBIT margin guidance at 20%\u201322% underpinned by structural cost-optimization programs like Project Maximus and robust traction in high-margin AI and modernization services.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Synthesized summary supported by the specific details in Source 1 regarding margin guidance, Project Maximus, and AI services."
+        }
+      ]
+    },
+    {
+      "id": "fund_09",
+      "category": "ticker_fundamentals",
+      "query": "Amazon AWS operating margin retail free cash flow",
+      "faithfulness": 1.0,
+      "total_claims": 20,
+      "supported_claims": 20,
+      "llm_ttft_ms": 3365.26,
+      "llm_total_ms": 6051.8,
+      "total_ms": 21209.16,
+      "verdicts": [
+        {
+          "claim": "Amazon.com, Inc. (AMZN) trades at USD 255.26, registering a day change of +0.15 (+0.06%)",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by [Market Data]."
+        },
+        {
+          "claim": "The equity trades within a 52-week range of USD 196.00 to USD 287.20, sitting at an 11.12% drawdown from its 2-year high of USD 287.20 reached on August 3, 2026",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by [Market Data]."
+        },
+        {
+          "claim": "Multi-horizon returns reflect steady intermediate momentum with a 6-month return of +7.25%, YTD return of +10.59%, and a 1-year return of +11.21%",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by [Market Data]."
+        },
+        {
+          "claim": "Key valuation and profitability metrics include a market capitalization of USD 2.76T, a P/E ratio of 20.64, a gross margin of 51.37%, an operating margin of 13.09%, and an overall free cash flow of USD -34.73B",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by [Market Data]."
+        },
+        {
+          "claim": "Annual Revenue Grew from USD 513.98B in 2022 to USD 574.78B in 2023, USD 637.96B in 2024, and reached USD 716.92B in fiscal year 2025",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by [Market Data]."
+        },
+        {
+          "claim": "Operating Income Expanded aggressively from USD 12.25B in 2022 to USD 36.85B in 2023, USD 68.59B in 2024, and USD 79.97B in 2025",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by [Market Data]."
+        },
+        {
+          "claim": "Overall operating margin reached a multi-year high, touching 13.9% in recent reporting periods",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1."
+        },
+        {
+          "claim": "AWS operates at an annualized revenue run rate of $169 billion, maintaining an exceptional operating margin of 39.4%",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Supported by Source 3."
+        },
+        {
+          "claim": "In Q2 2026, AWS segment sales increased by 37% year-over-year to $42.2 billion, generating $16.6 billion in segment operating income",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Supported by Source 5."
+        },
+        {
+          "claim": "Trailing twelve-month operating cash flow expanding to $139.5B or up to $161.4B",
+          "supported": true,
+          "supporting_source_ids": [
+            3,
+            4
+          ],
+          "rationale": "Supported by Sources 3 and 4."
+        },
+        {
+          "claim": "Core free cash flow registered a deficit of USD -34.73B / -$34.8B",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1 and [Market Data]."
+        },
+        {
+          "claim": "The massive $200B infrastructure mandate for data centers, logistics, and generative AI compute capacity has depressed free cash flow in the short term",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Supported by Source 4."
+        },
+        {
+          "claim": "Q2 2026 FCF reflecting an outflow of $7.6 billion",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Supported by Source 5."
+        },
+        {
+          "claim": "Management's long-term financial focus centers on sustainable FCF growth",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        },
+        {
+          "claim": "Amazon exhibits robust top-line expansion (FY2025 revenue of $716.92B)",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by [Market Data]."
+        },
+        {
+          "claim": "Anchored by AWS operating at a $169B run rate with a 39.4% operating margin",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Supported by Source 3."
+        },
+        {
+          "claim": "While overall operating margins have strengthened to roughly 13.9%",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1."
+        },
+        {
+          "claim": "Enterprise free cash flow remains negative at USD -34.73B",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by [Market Data]."
+        },
+        {
+          "claim": "The market continues to price AMZN at a consensus \"strong_buy\"",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by [Market Data]."
+        },
+        {
+          "claim": "With a target mean of USD 326.67",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by [Market Data]."
+        }
+      ]
+    },
+    {
+      "id": "fund_10",
+      "category": "ticker_fundamentals",
+      "query": "ICICI Bank CASA deposit ratio net interest income",
+      "faithfulness": 1.0,
+      "total_claims": 19,
+      "supported_claims": 19,
+      "llm_ttft_ms": 3696.5,
+      "llm_total_ms": 7107.19,
+      "total_ms": 24061.38,
+      "verdicts": [
+        {
+          "claim": "ICICI Bank Ltd. (ICICIBANK.NS) is trading at INR 1,666.50.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data."
+        },
+        {
+          "claim": "Day change of +INR 9.50 (+0.57%) within a daily range of INR 1,660.10 to INR 1,681.60.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data."
+        },
+        {
+          "claim": "52-week high of INR 1,685.10 and 2-year high of INR 1,685.10 reached on November 29, 2026.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data."
+        },
+        {
+          "claim": "Drawdown of -1.10% from its peak.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data."
+        },
+        {
+          "claim": "Multi-horizon price returns: 1M: +6.07%, 3M: +19.97%, 6M: +27.60%, YTD: +25.60%, 1Y: +20.94%, 2Y: +28.07%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data."
+        },
+        {
+          "claim": "Market capitalization of INR 1,197,570.47 Cr, trailing P/E of 20.47, forward P/E of 16.96, EPS of INR 81.43, and ROE of 16.49%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data."
+        },
+        {
+          "claim": "Analyst consensus remains a strong_buy with an average price target of INR 1,792.88.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data."
+        },
+        {
+          "claim": "Annual revenue expanded from INR 135,581.16 Cr in FY23 to INR 223,407.12 Cr in FY26.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data annual income statement."
+        },
+        {
+          "claim": "Annual net income increased from INR 34,036.64 Cr to INR 54,207.70 Cr over the same period.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data annual income statement."
+        },
+        {
+          "claim": "Q2 FY27 revenue reached INR 40,153.17 Cr and net income totaling INR 16,333.18 Cr.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by Market Data quarterly income statement."
+        },
+        {
+          "claim": "The CASA ratio declined to 36.1%, falling by approximately 340 basis points sequentially due to a surge in FCNR deposits.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1."
+        },
+        {
+          "claim": "The ratio has contracted from its peak of 44%-45% in FY22 down to 38%-39% through FY26, sliding further to 36.1% by late 2026.",
+          "supported": true,
+          "supporting_source_ids": [
+            1,
+            3
+          ],
+          "rationale": "Supported by Source 1 and Source 3."
+        },
+        {
+          "claim": "The pressure on CASA stems from lucrative alternative investment options (mutual funds, SIPs, equities, bonds) alongside aggressive term deposit pricing by banks.",
+          "supported": true,
+          "supporting_source_ids": [
+            2,
+            3
+          ],
+          "rationale": "Supported by Source 2 and Source 3."
+        },
+        {
+          "claim": "Savings accounts generally yield around 2.5%, while one-year term deposits offer approximately 6.5%.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Directly supported by Source 2."
+        },
+        {
+          "claim": "ICICI Bank and SBI continue to lead their large-cap peers in retail deposit mobilization.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Directly supported by Source 2."
+        },
+        {
+          "claim": "ICICI Bank reported an 8.4% year-on-year increase in Net Interest Income (NII) to \u20b922,979 crore (approx. US$ 2.4 billion) in Q4 FY26, up from \u20b921,193 crore in Q4 FY25.",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Directly supported by Source 4."
+        },
+        {
+          "claim": "Net Interest Margins (NIM) contracted by approximately 18 basis points sequentially in late 2026.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1."
+        },
+        {
+          "claim": "Cumulative loan growth between 2022 and 2026 has outpaced deposit growth (approximately 78-79% loan growth versus 65% deposit growth).",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Directly supported by Source 3."
+        },
+        {
+          "claim": "ICICI Bank sustained strong net profit growth (e.g., 16% YoY growth in Q1 FY27).",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Directly supported by Source 3."
+        }
+      ]
+    },
+    {
+      "id": "fund_11",
+      "category": "ticker_fundamentals",
+      "query": "State Bank of India SBI credit growth net NPA",
+      "faithfulness": 1.0,
+      "total_claims": 10,
+      "supported_claims": 10,
+      "llm_ttft_ms": 2878.38,
+      "llm_total_ms": 4888.95,
+      "total_ms": 21586.1,
+      "verdicts": [
+        {
+          "claim": "Management, led by Chairman CS Setty, has guided for a sustained credit growth rate of 14% to 15% for FY28.",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Source 4 confirms that Chairman CS Setty expects SBI to sustain its credit growth at 14-15% for FY28."
+        },
+        {
+          "claim": "SBI's credit growth is tracking 2 to 3 percentage points faster than nominal GDP growth, projected at 12% to 12.5%.",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Source 4 states the bank's ability to grow 2-3 percentage points faster than nominal GDP, with nominal GDP expected at 12-12.5%."
+        },
+        {
+          "claim": "Recent loan growth figures reached up to 17.84% in active reporting periods.",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Source 3 explicitly states that loan growth was strong at 17.84%."
+        },
+        {
+          "claim": "The net NPA ratio is 0.31% and the gross NPA ratio is 1.04%.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Source 1 details asset quality improvements with gross NPA at 1.04% and net NPA at 0.31%."
+        },
+        {
+          "claim": "Prior historical quarters showed higher legacy net NPA prints, such as 1.23%.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Source 2 mentions a quarter where the net non-performing assets ratio stood at 1.23 per cent."
+        },
+        {
+          "claim": "SBI trades at INR 1123.00, down -0.35% on the session, with a market capitalization of INR 1,036,598.33 Cr.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data context."
+        },
+        {
+          "claim": "The stock maintains a trailing P/E of 11.46 and a forward P/E of 10.54.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data key fundamentals."
+        },
+        {
+          "claim": "Annual net income expanded to INR 83,298.78 Cr for FY26, up from INR 77,561.34 Cr in FY25 and INR 67,084.67 Cr in FY24.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data Annual Income Statement."
+        },
+        {
+          "claim": "The bank delivers a Return on Equity (ROE) of 14.67% alongside a profit margin of 23.04%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data key fundamentals."
+        },
+        {
+          "claim": "The institutional consensus rating is 'strong_buy' with a target mean of INR 1233.44.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data context."
+        }
+      ]
+    },
+    {
+      "id": "fund_12",
+      "category": "ticker_fundamentals",
+      "query": "Alphabet Google Cloud profitability search ad revenue",
+      "faithfulness": 1.0,
+      "total_claims": 15,
+      "supported_claims": 15,
+      "llm_ttft_ms": 4259.98,
+      "llm_total_ms": 7411.01,
+      "total_ms": 21086.41,
+      "verdicts": [
+        {
+          "claim": "Alphabet Inc. (GOOGL) trades at USD 287.75, down -0.03% on the day, with a market capitalization of USD 3.54T.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data context."
+        },
+        {
+          "claim": "Alphabet surpassed USD 400 billion in annual revenue for fiscal year 2025 (reporting USD 402.84B, up from USD 350.02B in 2024).",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by the Market Data Annual Income Statement."
+        },
+        {
+          "claim": "Alphabet's operating margin is 33.32% and profit margin is 50.03%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by the Market Data Key Fundamentals section."
+        },
+        {
+          "claim": "Google Cloud revenue surged 103% year-over-year to USD 30.7 billion in Q3 2026.",
+          "supported": true,
+          "supporting_source_ids": [
+            2,
+            3
+          ],
+          "rationale": "Supported by Sources 2 and 3."
+        },
+        {
+          "claim": "Google Cloud reached $17.7 billion, up 48% in Q4 2025.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1."
+        },
+        {
+          "claim": "Google Cloud operating income reached USD 11.1 billion in Q3 2026, more than tripling year-over-year.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        },
+        {
+          "claim": "Cloud operating margin expanded significantly to 36.2%, up from 23.7% in the prior-year period.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        },
+        {
+          "claim": "Google Cloud has 18 product lines generating over $1 billion each in annual revenue.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        },
+        {
+          "claim": "Google Cloud's total backlog stood at an immense USD 561 billion by Q3 2026 (up from $240 billion at the close of Q4 2025), with just over 55% expected to be recognized as revenue over the subsequent 24 months.",
+          "supported": true,
+          "supporting_source_ids": [
+            1,
+            2
+          ],
+          "rationale": "Supported by Sources 1 and 2."
+        },
+        {
+          "claim": "Google Search and Other revenue reached USD 63.4 billion in Q3 2026, capturing nearly half of total corporate revenue.",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Supported by Source 3."
+        },
+        {
+          "claim": "Search and Other exceeded USD 63 billion with 17% year-over-year growth in Q4 2025.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Supported by Source 1."
+        },
+        {
+          "claim": "Search query growth reached a five-year high in Q3 2026, catalyzed by AI investments such as AI Overviews and AI Mode, and the Gemini app reached 1 billion users.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        },
+        {
+          "claim": "Search revenue growth moderated to 12% in Q3 2026 due to FX headwinds, vertical-specific dynamics, and lower near-term monetization efficiency in newer AI Mode interfaces.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2."
+        },
+        {
+          "claim": "Annual revenue scaled from USD 282.84B in 2022 to USD 402.84B in 2025, and net income reached USD 132.17B in fiscal 2025.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by the Market Data Annual Income Statement."
+        },
+        {
+          "claim": "GOOGL trades at a trailing P/E of 15.03 and a forward P/E of 18.68, with a strong_buy consensus and mean price target of USD 394.39.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by the Market Data Key Fundamentals section."
+        }
+      ]
+    },
+    {
+      "id": "fund_13",
+      "category": "ticker_fundamentals",
+      "query": "AMD data center GPU revenue balance sheet debt",
+      "faithfulness": 1.0,
+      "total_claims": 15,
+      "supported_claims": 15,
+      "llm_ttft_ms": 2798.58,
+      "llm_total_ms": 5265.7,
+      "total_ms": 21602.1,
+      "verdicts": [
+        {
+          "claim": "AMD trades at a live price of USD 428.69.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data."
+        },
+        {
+          "claim": "Market Capitalization is USD 709.51B.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data."
+        },
+        {
+          "claim": "Free cash flow is USD 7.36B.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data."
+        },
+        {
+          "claim": "Data Center revenue reached approximately $20.7 billion in FY25, representing roughly 60% of total company revenue and growing 45% YoY.",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Directly supported by Source 4."
+        },
+        {
+          "claim": "Fiscal 2024 saw Data Center growth of 94% year-over-year.",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Directly supported by Source 3."
+        },
+        {
+          "claim": "Operating margins in the Data Center segment sit at an estimated 28%.",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Directly supported by Source 4."
+        },
+        {
+          "claim": "As of December 31, 2025, AMD carried total debt of $3.85 billion.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 table value 3,847,000."
+        },
+        {
+          "claim": "Debt maturity schedule total is $3.22 billion as of December 31, 2025.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 table value 3,222,000."
+        },
+        {
+          "claim": "Net debt is -$6.71 billion as of December 31, 2025.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 table value -6,705,000."
+        },
+        {
+          "claim": "Total assets stand at $76.93 billion as of December 31, 2025.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 table value 76,926,000."
+        },
+        {
+          "claim": "Total liabilities stand at $13.93 billion as of December 31, 2025.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 table value 13,927,000."
+        },
+        {
+          "claim": "Total equity stands at $63.00 billion as of December 31, 2025.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1 table value 62,999,000."
+        },
+        {
+          "claim": "Debt/Equity ratio sits at 13.47.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data."
+        },
+        {
+          "claim": "Data Center segment generated $20.7 billion (60% of total revenue) in FY25.",
+          "supported": true,
+          "supporting_source_ids": [
+            4
+          ],
+          "rationale": "Directly supported by Source 4."
+        },
+        {
+          "claim": "Total debt of $3.85 billion and net cash of -$6.71 billion.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1."
+        }
+      ]
+    },
+    {
+      "id": "fund_14",
+      "category": "ticker_fundamentals",
+      "query": "Tata Motors JLR free cash flow EV margin",
+      "faithfulness": 1.0,
+      "total_claims": 30,
+      "supported_claims": 30,
+      "llm_ttft_ms": 3350.33,
+      "llm_total_ms": 6760.34,
+      "total_ms": 13932.74,
+      "verdicts": [
+        {
+          "claim": "Tata Motors Passenger Vehicles (TMPV.NS) is currently trading at INR 262.15.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "Daily increase of +INR 2.75 (+1.06%).",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "Drawdown of -67.50% from its 2-year high of INR 806.67 achieved on December 8, 2024.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "1 Month return is -10.22%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "3 Months return is -13.48%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "6 Months return is -29.68%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "YTD return is -28.08%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "1 Year return is -24.11%.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "Forward P/E stands at 6.98.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "Price-to-Book ratio is 0.92.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "Negative Free Cash Flow stands at INR -14,604.37 Cr.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data context."
+        },
+        {
+          "claim": "Annual revenue stepped down from INR 431,212.00 Cr in FY24 to INR 363,486.00 Cr in FY25.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data Annual Income Statement."
+        },
+        {
+          "claim": "Operating income swung into negative territory to INR -28,363.00 Cr for the fiscal period ending March 2026.",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Supported by Market Data Annual Income Statement."
+        },
+        {
+          "claim": "Tata Motors' free cash flow turned negative over FY26 as JLR's operational cash generation weakened and investment spending remained elevated, pushing net debt to \u20b930,710 crore.",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1."
+        },
+        {
+          "claim": "JLR reported a severe negative free cash flow of \u00a3998 million during the June quarter (Q1 FY27).",
+          "supported": true,
+          "supporting_source_ids": [
+            2,
+            3,
+            5
+          ],
+          "rationale": "Directly supported by Sources 2, 3, and 5."
+        },
+        {
+          "claim": "Reversing sharply from a positive cash flow of \u00a3829 million in Q4 FY26.",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Directly supported by Source 3."
+        },
+        {
+          "claim": "Closing cash balance of approximately \u00a31.7 billion.",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Directly supported by Source 2."
+        },
+        {
+          "claim": "JLR generated \u00a35.97 billion in Q1 FY27, accounting for roughly 80% of consolidated revenue.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "Consolidated revenue of INR 95,799 Cr.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "Representing only about 30% of combined volumes.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "JLR's adjusted EBIT margin slipped to 2.8% in Q1 FY27 compared to 4% in the prior year period.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "Profit before tax (PBT) before exceptional items fell 68.9% to \u00a3109 million.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "Retail variable marketing expenses escalated from 4.1% to 7.1%.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "JLR CFO Richard Molyneux noted Q1 performance was impaired by a component supplier fire, Middle East conflict disruptions, and outgoing Jaguar model wind-downs.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "Offsetting factors included lower US-UK tariffs dropping from 27.5% to 10%, offset by prior emissions provisions comparative base effects.",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Directly supported by Source 3."
+        },
+        {
+          "claim": "Domestic PV volumes expanded 46% year-on-year.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "EV volumes surged 112% to surpass 34,000 units in Q1 FY27.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "Tata PV revenue advanced 64.8% to INR 17,930 crore.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "EBITDA margins expanded 30 basis points to 4.3%.",
+          "supported": true,
+          "supporting_source_ids": [
+            5
+          ],
+          "rationale": "Directly supported by Source 5."
+        },
+        {
+          "claim": "Institutional consensus features hold to sell ratings with a mean analyst target of INR 310.96.",
+          "supported": true,
+          "supporting_source_ids": [
+            3
+          ],
+          "rationale": "Supported by Market Data and Source 3."
+        }
+      ]
+    },
+    {
+      "id": "fund_15",
+      "category": "ticker_fundamentals",
+      "query": "Meta Platforms Reality Labs capex advertising ARPU",
+      "faithfulness": 1.0,
+      "total_claims": 19,
+      "supported_claims": 19,
+      "llm_ttft_ms": 4185.58,
+      "llm_total_ms": 7104.8,
+      "total_ms": 19948.62,
+      "verdicts": [
+        {
+          "claim": "Meta Platforms, Inc. (META) trades at USD 650.60, registering a day change of +USD 0.10 (+0.02%) with a day range of USD 637.32 \u2013 USD 659.18",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data context."
+        },
+        {
+          "claim": "The equity trades at a -17.96% drawdown from its 2-year high of USD 793.02 (recorded on August 15, 2025)",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data context."
+        },
+        {
+          "claim": "Multi-horizon performance reflects: 1-Month: +6.63%, 3-Month: +6.13%, 6-Month: +14.14%, YTD: -1.18%, 1-Year: -3.06%, 2-Year: +6.73%",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data context."
+        },
+        {
+          "claim": "Meta commands a market capitalization of USD 1.66T, a trailing P/E of 22.20, a forward P/E of 18.30, and a return on equity (ROE) of 32.26%",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data context."
+        },
+        {
+          "claim": "Annual revenue scaled to USD 198.38B in FY2025 up from USD 162.78B in FY2024, accompanied by net income of USD 60.46B",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Annual Income Statement in the Structured Market Data context."
+        },
+        {
+          "claim": "Meta's advertising engine generates 98% of total corporate revenue",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Supported by Source 2 stating the advertising engine accounts for 98% of its income."
+        },
+        {
+          "claim": "Between 2011 and 2025, global ARPU surged by 1,040.6% to reach $57.03",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Directly supported by Source 2."
+        },
+        {
+          "claim": "The fastest absolute annual acceleration occurred between 2024 and 2025, with ARPU expanding by $7.40 in twelve months",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Directly supported by Source 2."
+        },
+        {
+          "claim": "Family Average Revenue Per Person (ARPP) grew 14.8% year-over-year to hit $13.65 in Q2 2025",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Directly supported by Source 2."
+        },
+        {
+          "claim": "FY2025 ad performance was driven by a 12% year-over-year increase in ad impressions alongside a 9% year-over-year increase in average ad pricing",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Directly supported by Source 2."
+        },
+        {
+          "claim": "Generative AI tools have engaged over 4 million advertisers, while AI-driven Advantage+ shopping campaigns have exceeded a $20 billion annual revenue run rate",
+          "supported": true,
+          "supporting_source_ids": [
+            2
+          ],
+          "rationale": "Directly supported by Source 2."
+        },
+        {
+          "claim": "Capital expenditure intensity has elevated to approximately 35% of revenue",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1."
+        },
+        {
+          "claim": "Current FCF stands at USD 16.85B",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data context."
+        },
+        {
+          "claim": "Reality Labs continues to operate as a heavy research and development cash drain",
+          "supported": true,
+          "supporting_source_ids": [
+            1,
+            4
+          ],
+          "rationale": "Supported by Source 1 and Source 4."
+        },
+        {
+          "claim": "Key operational triggers required by analysts to rerate the segment include achieving quarterly Reality Labs revenue above $5 billion alongside positive operating income",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1."
+        },
+        {
+          "claim": "Long-term institutional models evaluate whether Reality Labs can scale past $20 billion annually by 2028",
+          "supported": true,
+          "supporting_source_ids": [
+            1
+          ],
+          "rationale": "Directly supported by Source 1."
+        },
+        {
+          "claim": "FY2025 net income reached USD 60.46B",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data annual income statement."
+        },
+        {
+          "claim": "Institutional consensus rating of strong_buy",
+          "supported": true,
+          "supporting_source_ids": [],
+          "rationale": "Directly supported by the Structured Market Data consensus field."
+        }
+      ]
+    }
+  ]
+}

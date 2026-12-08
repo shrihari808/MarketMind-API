@@ -1318,6 +1318,8 @@ Provide a comprehensive, well-structured financial analysis addressing the quest
         if debug:
             complete_payload["stage_timings"] = timings.model_dump()
             complete_payload["selected_passages"] = [p.model_dump() for p in selected_passages]
+            if market_blocks:
+                complete_payload["market_context"] = "\n\n".join(market_blocks)
         yield SSEMessage(
             event="complete",
             data=complete_payload
@@ -1337,6 +1339,7 @@ Provide a comprehensive, well-structured financial analysis addressing the quest
         duration = 0.0
         stage_timings: Optional[RAGStageTimings] = None
         selected_passages: Optional[List[PassageChunk]] = None
+        market_context: Optional[str] = None
 
         async for sse in self.stream(
             request,
@@ -1356,6 +1359,8 @@ Provide a comprehensive, well-structured financial analysis addressing the quest
                     stage_timings = RAGStageTimings(**sse.data["stage_timings"])
                 if "selected_passages" in sse.data:
                     selected_passages = [PassageChunk(**p) for p in sse.data["selected_passages"]]
+                if "market_context" in sse.data:
+                    market_context = sse.data["market_context"]
             elif sse.event == "error":
                 if "stage_timings" in sse.data:
                     stage_timings = RAGStageTimings(**sse.data["stage_timings"])
@@ -1371,4 +1376,5 @@ Provide a comprehensive, well-structured financial analysis addressing the quest
             duration_seconds=duration,
             stage_timings=stage_timings,
             selected_passages=selected_passages,
+            market_context=market_context,
         )

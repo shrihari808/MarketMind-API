@@ -91,6 +91,7 @@ class RAGResult(BaseModel):
     duration_seconds: float = 0.0
     stage_timings: Optional[RAGStageTimings] = None
     selected_passages: Optional[List[PassageChunk]] = None
+    market_context: Optional[str] = None
 
 
 class SSEMessage(BaseModel):

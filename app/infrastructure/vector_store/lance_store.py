@@ -101,6 +101,29 @@ class LanceVectorStore(VectorStore):
         return list(deduped.values())
 
     @staticmethod
+    def _is_valid_vector(vec: Any) -> bool:
+        """Returns True if vec is a non-empty sequence of numeric values."""
+        return isinstance(vec, (list, tuple)) and len(vec) > 0
+
+    @staticmethod
+    def _is_vector_schema_compatible(tbl: Any, expected_dim: int) -> bool:
+        """Checks whether a LanceDB table has a fixed-size 'vector' column matching expected_dim."""
+        if expected_dim <= 0:
+            return False
+        try:
+            schema = tbl.schema
+            if "vector" not in schema.names:
+                return False
+            vec_field = schema.field("vector")
+            vec_type = vec_field.type
+            list_size = getattr(vec_type, "list_size", None)
+            if list_size is None or int(list_size) != expected_dim:
+                return False
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
     def _optimize_table(tbl: Any, older_than_hours: int = 1) -> None:
         """Runs non-fatal LanceDB compaction and version cleanup."""
         try:
@@ -287,8 +310,18 @@ class LanceVectorStore(VectorStore):
         if len(vectors) != len(texts_to_embed):
             return 0
 
+        # Validate non-empty uniform embedding vectors before writing
+        valid_pairs = [(p, list(vec)) for p, vec in zip(valid_passages, vectors) if self._is_valid_vector(vec)]
+        if not valid_pairs:
+            logger.warning("[LanceVectorStore] Skipping news cache write: no valid non-empty embedding vectors.")
+            return 0
+        expected_dim = len(valid_pairs[0][1])
+        valid_pairs = [(p, vec) for p, vec in valid_pairs if len(vec) == expected_dim]
+        if not valid_pairs:
+            return 0
+
         raw_records: List[Dict[str, Any]] = []
-        for p, vec in zip(valid_passages, vectors):
+        for p, vec in valid_pairs:
             text = str(p.get("text") or "")
             url = str(p.get("url") or "")
             title = str(p.get("title") or "Market News")
@@ -313,9 +346,29 @@ class LanceVectorStore(VectorStore):
             tables = self._get_table_names()
             if self.NEWS_CACHE_TABLE in tables:
                 tbl = self.db.open_table(self.NEWS_CACHE_TABLE)
-                if "query_intent" not in tbl.schema.names:
-                    tbl.add_columns({"query_intent": "cast('' as string)"})
-                tbl.merge_insert("id").when_matched_update_all().when_not_matched_insert_all().execute(records)
+                if not self._is_vector_schema_compatible(tbl, expected_dim):
+                    logger.warning(
+                        f"[LanceVectorStore] Legacy/incompatible '{self.NEWS_CACHE_TABLE}' vector schema detected "
+                        f"(expected fixed dim={expected_dim}). Recreating ephemeral cache table."
+                    )
+                    self.db.drop_table(self.NEWS_CACHE_TABLE)
+                    tbl = self.db.create_table(self.NEWS_CACHE_TABLE, data=records)
+                else:
+                    if "query_intent" not in tbl.schema.names:
+                        tbl.add_columns({"query_intent": "cast('' as string)"})
+                    try:
+                        tbl.merge_insert("id").when_matched_update_all().when_not_matched_insert_all().execute(records)
+                    except Exception as e:
+                        err_msg = str(e).lower()
+                        if "vector" in err_msg or "schema" in err_msg or "variable length" in err_msg:
+                            logger.warning(
+                                f"[LanceVectorStore] Recovering '{self.NEWS_CACHE_TABLE}' after schema/vector "
+                                f"merge_insert error ({e}); recreating ephemeral cache table."
+                            )
+                            self.db.drop_table(self.NEWS_CACHE_TABLE)
+                            tbl = self.db.create_table(self.NEWS_CACHE_TABLE, data=records)
+                        else:
+                            raise
             else:
                 tbl = self.db.create_table(self.NEWS_CACHE_TABLE, data=records)
 
@@ -380,6 +433,12 @@ class LanceVectorStore(VectorStore):
                 return []
 
             tbl = self.db.open_table(self.NEWS_CACHE_TABLE)
+            if not self._is_valid_vector(query_vec) or not self._is_vector_schema_compatible(tbl, len(query_vec)):
+                logger.warning(
+                    f"[LanceVectorStore] Skipping semantic cache lookup: '{self.NEWS_CACHE_TABLE}' "
+                    f"has missing or incompatible vector schema (expected dim={len(query_vec) if self._is_valid_vector(query_vec) else 0})."
+                )
+                return []
             expanded_tickers = self._expand_ticker_aliases(ticker)
             clean_intent = self._sanitize(query_intent).lower() if query_intent else ""
 
