@@ -123,6 +123,16 @@ class DashboardCacheRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
 
 
+class MacroCacheRecord(Base):
+    """Persistent SWR cache for FRED macroeconomic snapshots per country (IN / US)."""
+    __tablename__ = "macro_cache"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    country: Mapped[str] = mapped_column(String(10), unique=True, index=True, nullable=False)
+    data_json: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
+
+
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
     """FastAPI dependency yielding an async database session."""
     async with async_session_factory() as session:

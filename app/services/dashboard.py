@@ -17,9 +17,11 @@ from app.core.config import get_settings
 from app.core.database import DashboardCacheRecord, async_session_factory, utcnow_naive
 from app.core.logging import logger
 from app.domain.interfaces.llm import LLMClient
+from app.domain.interfaces.macro import MacroDataClient
 from app.domain.interfaces.market import MarketDataClient
-from app.domain.schemas.market import MarketDashboardSnapshot, PromptSuggestion
+from app.domain.schemas.market import MacroIndicator, MarketDashboardSnapshot, PromptSuggestion
 from app.infrastructure.llm.gemini import GeminiLLMClient
+from app.infrastructure.macro.fred_client import FREDMacroClient
 from app.infrastructure.market.yfinance_client import YFinanceMarketClient
 
 
@@ -41,10 +43,12 @@ class MarketDashboardService:
     def __init__(
         self,
         market_client: Optional[MarketDataClient] = None,
-        llm_client: Optional[LLMClient] = None
+        llm_client: Optional[LLMClient] = None,
+        macro_client: Optional[MacroDataClient] = None,
     ):
         self.market = market_client or YFinanceMarketClient()
         self.llm = llm_client or GeminiLLMClient()
+        self.macro = macro_client if macro_client is not None else FREDMacroClient()
         self.settings = get_settings()
 
     @classmethod
@@ -153,11 +157,24 @@ class MarketDashboardService:
         country_code = country.upper()
         logger.info(f"Generating fresh market dashboard snapshot for country: {country_code}...")
 
-        # Concurrently fetch indices and top movers
+        # Concurrently fetch indices, top movers, and FRED macro pulse
+        async def _safe_macro() -> List[MacroIndicator]:
+            if self.macro is None:
+                return []
+            try:
+                snap = await self.macro.get_macro_snapshot(country_code)
+                return list(snap.indicators) if snap and snap.indicators else []
+            except Exception as exc:
+                logger.warning(f"[MarketDashboardService] Non-fatal FRED macro fetch error for {country_code}: {exc}")
+                return []
+
         indices_task = self.market.get_market_indices(country_code)
         movers_task = self._fetch_movers_with_status(country_code)
+        macro_task = _safe_macro()
 
-        indices, (movers, movers_ok) = await asyncio.gather(indices_task, movers_task)
+        indices, (movers, movers_ok), macro_indicators = await asyncio.gather(
+            indices_task, movers_task, macro_task
+        )
         has_valid_indices = any(idx.price > 0 for idx in indices)
 
         if not has_valid_indices:
@@ -165,7 +182,7 @@ class MarketDashboardService:
                 f"[MarketDashboardService] No valid positive indices returned for {country_code}; "
                 f"skipping LLM synthesis and returning empty snapshot."
             )
-            return MarketDashboardSnapshot(country=country_code), False
+            return MarketDashboardSnapshot(country=country_code, macro_indicators=macro_indicators), False
 
         gainers = movers.get("gainers", [])
         losers = movers.get("losers", [])
@@ -174,15 +191,23 @@ class MarketDashboardService:
         indices_summary = ", ".join([f"{idx.name}: {idx.price} ({idx.change_percent:+.2f}%)" for idx in indices])
         gainers_summary = ", ".join([f"{g.name}: {g.change_percent:+.2f}%" for g in gainers]) or "None"
         losers_summary = ", ".join([f"{l.name}: {l.change_percent:+.2f}%" for l in losers]) or "None"
+        macro_summary = ", ".join(
+            [
+                f"{m.label}: {m.value:.2f}{'%' if m.unit == '%' else ' ' + m.unit} (as of {m.observation_date})"
+                for m in macro_indicators
+            ]
+        )
+        macro_line = f"- Macroeconomic Backdrop (FRED): {macro_summary}\n" if macro_summary else ""
 
         prompt = (
             f"You are a senior market analyst and institutional research director.\n"
             f"Synthesize today's market performance for {country_code}:\n"
             f"- Major Indices: {indices_summary}\n"
             f"- Top Gainers: {gainers_summary}\n"
-            f"- Top Losers: {losers_summary}\n\n"
+            f"- Top Losers: {losers_summary}\n"
+            f"{macro_line}\n"
             f"Requirements:\n"
-            f"1. market_sentiment: A concise 2-paragraph market brief highlighting dominant sectors, overall sentiment, and key drivers.\n"
+            f"1. market_sentiment: A concise 2-paragraph market brief highlighting dominant sectors, overall sentiment, key drivers, and relevant macro/rate context.\n"
             f"2. prompt_suggestions: Exactly 4 dynamic, timely prompt suggestions for an investor exploring today's market action.\n"
             f"   Each suggestion must have:\n"
             f"   - 'header': A punchy 2-4 word label (e.g. 'Nifty IT Rally', 'Tata Motors Capex', 'Tech Sector Rebound')\n"
@@ -233,6 +258,7 @@ class MarketDashboardService:
             indices=indices,
             top_gainers=gainers,
             top_losers=losers,
+            macro_indicators=macro_indicators,
             market_sentiment=sentiment_commentary,
             prompt_suggestions=prompt_suggestions,
             updated_at=datetime.now(timezone.utc)

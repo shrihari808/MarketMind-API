@@ -6,9 +6,10 @@ Supports Indian (.NS, .BO) and US ticker exchanges via YFinanceMarketClient.
 from typing import Dict, Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.deps import get_market_client
+from app.api.deps import get_macro_client, get_market_client
+from app.domain.interfaces.macro import MacroDataClient
 from app.domain.interfaces.market import MarketDataClient
-from app.domain.schemas.market import StockQuote, StockFundamentals
+from app.domain.schemas.market import StockDeepFundamentals, StockFundamentals, StockQuote
 
 router = APIRouter(prefix="/stocks", tags=["Stocks & Fundamentals"])
 
@@ -102,3 +103,45 @@ async def get_stock_fundamentals(
             detail=f"Fundamentals not found for ticker '{clean_ticker}'."
         )
     return fundamentals
+
+
+@router.get(
+    "/{ticker}/deep",
+    response_model=StockDeepFundamentals,
+    summary="Lazy Deep Fundamentals, 4Y 3-Statement Financials & Quantitative Valuation"
+)
+async def get_stock_deep_fundamentals(
+    ticker: str,
+    market_client: MarketDataClient = Depends(get_market_client),
+    macro_client: MacroDataClient = Depends(get_macro_client),
+) -> StockDeepFundamentals:
+    """
+    Lazy-loaded deep analytical bundle with IN & US parity:
+    4-year Income, Balance Sheet & Cash Flow statements, Analyst Consensus & Price Targets,
+    Ownership Breakdown, Upcoming Earnings Calendar, Piotroski F-Score, and FRED-anchored 2-Stage DCF.
+    """
+    clean_ticker = ticker.upper().strip()
+
+    async def _fetch_with_rf(sym: str) -> Optional[StockDeepFundamentals]:
+        country = "IN" if (sym.endswith(".NS") or sym.endswith(".BO")) else "US"
+        rf: Optional[float] = None
+        if macro_client is not None:
+            try:
+                rf = await macro_client.get_risk_free_rate(country)
+            except Exception:
+                rf = None
+        return await market_client.get_deep_fundamentals(sym, risk_free_rate=rf)
+
+    deep = await _fetch_with_rf(clean_ticker)
+    if not deep and "." not in clean_ticker:
+        resolved = await market_client.resolve_ticker(clean_ticker)
+        if resolved and resolved != clean_ticker:
+            clean_ticker = resolved
+            deep = await _fetch_with_rf(clean_ticker)
+
+    if not deep:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Deep fundamentals not found for ticker '{clean_ticker}'."
+        )
+    return deep

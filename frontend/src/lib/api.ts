@@ -1,8 +1,11 @@
 import {
   MarketDashboardResponse,
+  MacroIndicator,
+  MacroPulseResponse,
   PromptSuggestion,
   MarketIndexQuote,
   ConsolidatedStockProfile,
+  StockDeepFundamentals,
   StockQuote,
   FinancialFundamentals,
   ChatSessionSummary,
@@ -152,17 +155,47 @@ export const api = {
       }))
       .filter((p: PromptSuggestion) => p.header.length > 0 && p.prompt.length > 0);
 
+    const macro_indicators: MacroIndicator[] = (snapshot?.macro_indicators || [])
+      .filter((m: any) => m && typeof m.value === 'number' && Number.isFinite(m.value))
+      .map((m: any) => ({
+        key: String(m.key || ''),
+        series_id: String(m.series_id || ''),
+        label: String(m.label || ''),
+        value: Number(m.value),
+        previous_value: toFiniteNumber(m.previous_value),
+        delta: toFiniteNumber(m.delta),
+        unit: String(m.unit || '%'),
+        observation_date: String(m.observation_date || ''),
+        frequency: String(m.frequency || ''),
+        description: m.description ? String(m.description) : null,
+      }));
+
     return {
       country: snapshot?.country || country,
       last_updated: snapshot?.updated_at || snapshot?.last_updated || new Date().toISOString(),
       indices,
       gainers: mapMovers(snapshot?.top_gainers || snapshot?.gainers || []),
       losers: mapMovers(snapshot?.top_losers || snapshot?.losers || []),
+      macro_indicators,
       market_summary: snapshot?.market_sentiment || snapshot?.market_summary || '',
       prompt_suggestions,
       is_cached: Boolean(raw?.is_cached ?? false),
       stale: Boolean(raw?.stale),
     };
+  },
+
+  getMacroPulse: (
+    country: string = 'IN',
+    forceRefresh: boolean = false,
+    clientId?: string,
+    signal?: AbortSignal
+  ): Promise<MacroPulseResponse> => {
+    const refreshParam = forceRefresh ? '&force_refresh=true' : '';
+    return request<MacroPulseResponse>(
+      `/api/v2/dashboard/macro?country=${encodeURIComponent(country)}${refreshParam}`,
+      { signal },
+      clientId
+    );
   },
 
   // --- Stocks & Fundamentals (Normalized against backend StockQuote / StockFundamentals schemas) ---
@@ -209,6 +242,17 @@ export const api = {
 
   getStockFundamentals: (ticker: string, clientId?: string) =>
     request<FinancialFundamentals>(`/api/v2/stocks/${encodeURIComponent(ticker)}/fundamentals`, {}, clientId),
+
+  getStockDeepFundamentals: (
+    ticker: string,
+    clientId?: string,
+    signal?: AbortSignal
+  ): Promise<StockDeepFundamentals> =>
+    request<StockDeepFundamentals>(
+      `/api/v2/stocks/${encodeURIComponent(ticker)}/deep`,
+      { signal },
+      clientId
+    ),
 
   // --- Chat History (Anonymous Client UUID) ---
   getSessions: (clientId: string) =>

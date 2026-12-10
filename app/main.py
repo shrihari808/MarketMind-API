@@ -31,6 +31,7 @@ from app.core.logging import logger
 from app.core.rate_limiter import IPRateLimitMiddleware
 from app.api.v2.router import api_v2_router
 from app.infrastructure.llm.gemini import GeminiLLMClient
+from app.infrastructure.macro.fred_client import FREDMacroClient
 from app.infrastructure.market.yfinance_client import YFinanceMarketClient
 from app.infrastructure.scrapers.web_scraper import TrafilaturaWebScraper
 from app.infrastructure.search.factory import SearchEngineFactory
@@ -119,6 +120,7 @@ async def lifespan(app: FastAPI):
         timeout_ms=20_000,
     )
     app.state.market_client = YFinanceMarketClient()
+    app.state.macro_client = FREDMacroClient()
     app.state.search_engine = SearchEngineFactory.get_search_engine()
     app.state.scraper = TrafilaturaWebScraper(timeout_seconds=settings.SCRAPER_TIMEOUT_SECONDS)
     app.state.vector_store = LanceVectorStore(llm_client=app.state.llm_client)
@@ -132,6 +134,7 @@ async def lifespan(app: FastAPI):
             "vector_store",
             "scraper",
             "search_engine",
+            "macro_client",
             "market_client",
             "query_analyzer_llm_client",
             "llm_client",

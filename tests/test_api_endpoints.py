@@ -9,10 +9,23 @@ from datetime import datetime, timezone
 from app.main import app
 from app.api.deps import (
     get_market_client,
+    get_macro_client,
     get_dashboard_service,
     get_reddit_rag_service,
 )
-from app.domain.schemas.market import StockQuote, StockFundamentals, MarketIndex, StockMover
+from app.domain.schemas.market import (
+    BalanceSheetRow,
+    CashFlowRow,
+    ComputedValuationMetrics,
+    FinancialPeriodRow,
+    MacroIndicator,
+    MacroSnapshot,
+    MarketIndex,
+    StockDeepFundamentals,
+    StockFundamentals,
+    StockMover,
+    StockQuote,
+)
 from app.domain.schemas.rag import CommunitySentimentResult
 
 
@@ -53,6 +66,66 @@ class MockMarketClient:
             )
         return None
 
+    async def get_deep_fundamentals(self, ticker: str, risk_free_rate=None):
+        if ticker.upper() in ("RELIANCE.NS", "AAPL"):
+            return StockDeepFundamentals(
+                ticker=ticker.upper(),
+                company_name="Reliance Industries" if "RELIANCE" in ticker else "Apple",
+                currency="INR" if "NS" in ticker else "USD",
+                current_price=2950.0,
+                sector="Energy" if "RELIANCE" in ticker else "Technology",
+                annual_income=[
+                    FinancialPeriodRow(period="2025-03-31", revenue=900000.0, operating_income=150000.0, net_income=80000.0)
+                ],
+                annual_balance_sheet=[
+                    BalanceSheetRow(period="2025-03-31", total_assets=1500000.0, total_debt=300000.0, net_debt=100000.0)
+                ],
+                annual_cash_flow=[
+                    CashFlowRow(period="2025-03-31", operating_cash_flow=160000.0, capital_expenditure=-80000.0, free_cash_flow=80000.0)
+                ],
+                valuation=ComputedValuationMetrics(
+                    roic=0.14,
+                    ev_to_ebitda=12.5,
+                    piotroski_score=7,
+                    piotroski_max_score=9,
+                    dcf_applicable=True,
+                    dcf_intrinsic_value=3150.0,
+                    dcf_upside_pct=6.78,
+                    dcf_assumptions={"risk_free_rate_pct": round((risk_free_rate or 0.07) * 100, 2)},
+                ),
+            )
+        return None
+
+
+class MockMacroClient:
+    """Mock FRED macro client returning deterministic IN/US indicators."""
+    @property
+    def is_configured(self) -> bool:
+        return True
+
+    async def get_macro_snapshot(self, country: str = "IN", force_refresh: bool = False):
+        c = country.upper()
+        return MacroSnapshot(
+            country=c,
+            indicators=[
+                MacroIndicator(
+                    key="bond_yield_10y",
+                    series_id="INDIRLTLT01STM" if c == "IN" else "DGS10",
+                    label="10Y G-Sec Yield" if c == "IN" else "10Y Treasury Yield",
+                    value=7.38 if c == "IN" else 5.01,
+                    previous_value=7.06 if c == "IN" else 4.95,
+                    delta=0.32 if c == "IN" else 0.06,
+                    unit="%",
+                    observation_date="2026-10-01",
+                    frequency="Monthly" if c == "IN" else "Daily",
+                )
+            ],
+            source="FRED",
+        )
+
+    async def get_risk_free_rate(self, country: str = "IN"):
+        return 0.0738 if country.upper() == "IN" else 0.0501
+
 
 class MockDashboardService:
     """Mock dashboard service returning snapshot data."""
@@ -92,6 +165,7 @@ class MockRedditService:
 def mock_dependencies():
     """Overrides dependencies with fast, deterministic mock adapters."""
     app.dependency_overrides[get_market_client] = lambda: MockMarketClient()
+    app.dependency_overrides[get_macro_client] = lambda: MockMacroClient()
     app.dependency_overrides[get_dashboard_service] = lambda: MockDashboardService()
     app.dependency_overrides[get_reddit_rag_service] = lambda: MockRedditService()
     yield
@@ -122,6 +196,7 @@ async def test_health_and_rate_limit_inspection_and_update():
         assert data["status"] == "ok"
         assert data["version"] == "2.0.0"
         assert data["database"] == "healthy"
+        assert "macro_provider" in data
         assert "rate_limiting" in data
 
         # 2. Rate limit inspection
@@ -179,9 +254,23 @@ async def test_stocks_endpoints(mock_dependencies):
         assert fund_res.status_code == 200
         assert fund_res.json()["sector"] == "Energy"
 
-        # 4. Unknown stock 404
+        # 4. Lazy deep fundamentals endpoint (IN & US parity + FRED risk-free rate)
+        deep_in = await client.get("/api/v2/stocks/RELIANCE.NS/deep")
+        assert deep_in.status_code == 200
+        deep_in_data = deep_in.json()
+        assert deep_in_data["ticker"] == "RELIANCE.NS"
+        assert deep_in_data["valuation"]["piotroski_score"] == 7
+        assert deep_in_data["valuation"]["dcf_assumptions"]["risk_free_rate_pct"] == 7.38
+
+        deep_us = await client.get("/api/v2/stocks/AAPL/deep")
+        assert deep_us.status_code == 200
+        assert deep_us.json()["valuation"]["dcf_assumptions"]["risk_free_rate_pct"] == 5.01
+
+        # 5. Unknown stock 404
         bad_stock = await client.get("/api/v2/stocks/UNKNOWN_CO_XYZ/quote")
         assert bad_stock.status_code == 404
+        bad_deep = await client.get("/api/v2/stocks/UNKNOWN_CO_XYZ/deep")
+        assert bad_deep.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -194,6 +283,17 @@ async def test_dashboard_endpoint(mock_dependencies):
         assert data["country"] == "IN"
         assert len(data["indices"]) == 1
         assert data["indices"][0]["name"] == "NIFTY 50"
+
+        # Symmetric FRED macro pulse endpoint (IN and US)
+        macro_in = await client.get("/api/v2/dashboard/macro?country=IN")
+        assert macro_in.status_code == 200
+        assert macro_in.json()["country"] == "IN"
+        assert macro_in.json()["indicators"][0]["series_id"] == "INDIRLTLT01STM"
+
+        macro_us = await client.get("/api/v2/dashboard/macro?country=US")
+        assert macro_us.status_code == 200
+        assert macro_us.json()["country"] == "US"
+        assert macro_us.json()["indicators"][0]["series_id"] == "DGS10"
 
 
 @pytest.mark.asyncio

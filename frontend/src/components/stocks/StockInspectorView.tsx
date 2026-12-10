@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { startTransition, useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Search,
   TrendingUp,
@@ -17,10 +17,13 @@ import {
   ResponsiveContainer,
   Cell,
 } from 'recharts';
-import { ConsolidatedStockProfile } from '../../types/api';
+import { ConsolidatedStockProfile, StockDeepFundamentals } from '../../types/api';
 import { api } from '../../lib/api';
 import { formatCurrency, formatPercent, formatCompactNumber } from '../../lib/utils';
 import { RangeBar } from '../common/RangeBar';
+import { DeepFundamentalsPanel } from './DeepFundamentalsPanel';
+
+const deepFundamentalsCache = new Map<string, StockDeepFundamentals>();
 
 interface StockInspectorViewProps {
   initialTicker?: string;
@@ -58,6 +61,12 @@ export const StockInspectorView: React.FC<StockInspectorViewProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [deepState, setDeepState] = useState<{
+    ticker: string;
+    data: StockDeepFundamentals | null;
+    error: string | null;
+  } | null>(null);
+
   const handleSearch = useCallback(
     async (targetTicker: string) => {
       const cleaned = targetTicker.trim().toUpperCase();
@@ -91,6 +100,45 @@ export const StockInspectorView: React.FC<StockInspectorViewProps> = ({
       clearTimeout(timer);
     };
   }, [initialTicker, selectionNonce, handleSearch]);
+
+  // Lazy non-blocking fetch for 4-year statements, Piotroski/DCF, consensus, ownership & calendar
+  const activeProfileTicker = profile?.ticker ?? null;
+  const cachedDeep = activeProfileTicker ? deepFundamentalsCache.get(activeProfileTicker) ?? null : null;
+
+  useEffect(() => {
+    if (!activeProfileTicker || deepFundamentalsCache.has(activeProfileTicker)) {
+      return;
+    }
+
+    const controller = new AbortController();
+    api
+      .getStockDeepFundamentals(activeProfileTicker, clientId, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        deepFundamentalsCache.set(activeProfileTicker, res);
+        startTransition(() => {
+          setDeepState({ ticker: activeProfileTicker, data: res, error: null });
+        });
+      })
+      .catch((err: any) => {
+        if (controller.signal.aborted) return;
+        startTransition(() => {
+          setDeepState({
+            ticker: activeProfileTicker,
+            data: null,
+            error: err?.message || 'Unable to load deep fundamentals',
+          });
+        });
+      });
+
+    return () => controller.abort();
+  }, [activeProfileTicker, clientId]);
+
+  const deepData = cachedDeep ?? (deepState?.ticker === activeProfileTicker ? deepState.data : null);
+  const deepError = cachedDeep ? null : (deepState?.ticker === activeProfileTicker ? deepState.error : null);
+  const isDeepLoading = Boolean(
+    activeProfileTicker && !cachedDeep && deepState?.ticker !== activeProfileTicker
+  );
 
   const quote = profile?.quote;
   const funds = profile?.fundamentals;
@@ -337,8 +385,8 @@ export const StockInspectorView: React.FC<StockInspectorViewProps> = ({
             </div>
           </div>
 
-          {/* Truthful Recharts Financial Snapshot (Revenue vs Net Income vs FCF) */}
-          {financialChartData.length > 0 && (
+          {/* Single-year scale snapshot shown only until 4-year trajectory hydrates (no duplicate facts) */}
+          {financialChartData.length > 0 && !(deepData && deepData.annual_income.length > 0) ? (
             <div className="p-5 rounded-xl bg-terminal-panel border border-white/[0.08]">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-medium">
@@ -389,7 +437,7 @@ export const StockInspectorView: React.FC<StockInspectorViewProps> = ({
                 </ResponsiveContainer>
               </div>
             </div>
-          )}
+          ) : null}
 
           {/* Valuation & Profitability Ratios */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -424,6 +472,14 @@ export const StockInspectorView: React.FC<StockInspectorViewProps> = ({
               subtext="Operating cash flow minus capex"
             />
           </div>
+
+          {/* Lazy-Loaded Deep Fundamentals (4Y Financials, Piotroski, FRED-Anchored DCF, Consensus, Ownership) */}
+          <DeepFundamentalsPanel
+            data={deepData}
+            isLoading={isDeepLoading}
+            error={deepError}
+            currency={currency}
+          />
 
           {/* Ask AI Action Strip */}
           <div className="p-4 sm:p-5 rounded-xl bg-terminal-panel ambient-violet-card border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4">

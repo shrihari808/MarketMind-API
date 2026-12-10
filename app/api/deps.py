@@ -14,11 +14,13 @@ from app.core.config import get_settings
 from app.core.database import get_db_session
 from app.core.security import verify_api_key
 from app.domain.interfaces.llm import LLMClient
+from app.domain.interfaces.macro import MacroDataClient
 from app.domain.interfaces.market import MarketDataClient
 from app.domain.interfaces.search import SearchEngine
 from app.domain.interfaces.scraper import WebScraper
 
 from app.infrastructure.llm.gemini import GeminiLLMClient
+from app.infrastructure.macro.fred_client import FREDMacroClient
 from app.infrastructure.market.yfinance_client import YFinanceMarketClient
 from app.infrastructure.search.factory import SearchEngineFactory
 from app.infrastructure.scrapers.web_scraper import TrafilaturaWebScraper
@@ -37,6 +39,7 @@ _SINGLETON_ATTRS = (
     "llm_client",
     "query_analyzer_llm_client",
     "market_client",
+    "macro_client",
     "search_engine",
     "scraper",
     "vector_store",
@@ -174,6 +177,11 @@ def get_market_client(request: Request = None) -> MarketDataClient:  # type: ign
     return _get_singleton(request, "market_client", YFinanceMarketClient)
 
 
+def get_macro_client(request: Request = None) -> MacroDataClient:  # type: ignore[assignment]
+    """Provides the shared FRED macroeconomic data client instance."""
+    return _get_singleton(request, "macro_client", FREDMacroClient)
+
+
 def get_search_engine(request: Request = None) -> SearchEngine:  # type: ignore[assignment]
     """Provides the shared configured search engine instance (DuckDuckGo/Serper/Brave)."""
     return _get_singleton(request, "search_engine", SearchEngineFactory.get_search_engine)
@@ -205,6 +213,7 @@ def get_web_rag_service(
     search: SearchEngine = Depends(get_search_engine),
     scraper: WebScraper = Depends(get_scraper),
     market: MarketDataClient = Depends(get_market_client),
+    macro: MacroDataClient = Depends(get_macro_client),
     vector_store: LanceVectorStore = Depends(get_vector_store),
 ) -> WebRAGService:
     """Injects configured WebRAGService."""
@@ -213,6 +222,7 @@ def get_web_rag_service(
         search_engine=search,
         scraper=scraper,
         market_client=market,
+        macro_client=macro,
         vector_store=vector_store,
         query_analyzer_llm_client=query_analyzer_llm,
     )
@@ -240,18 +250,21 @@ def get_reddit_rag_service(
 
 def get_dashboard_service(
     market: MarketDataClient = Depends(get_market_client),
-    llm: LLMClient = Depends(get_llm_client)
+    llm: LLMClient = Depends(get_llm_client),
+    macro: MacroDataClient = Depends(get_macro_client),
 ) -> MarketDashboardService:
     """Injects configured MarketDashboardService."""
     return MarketDashboardService(
         market_client=market,
-        llm_client=llm
+        llm_client=llm,
+        macro_client=macro,
     )
 
 
 def get_deep_research_service(
     llm: LLMClient = Depends(get_llm_client),
     market: MarketDataClient = Depends(get_market_client),
+    macro: MacroDataClient = Depends(get_macro_client),
     search: SearchEngine = Depends(get_search_engine),
     scraper: WebScraper = Depends(get_scraper)
 ) -> DeepResearchService:
@@ -259,6 +272,7 @@ def get_deep_research_service(
     return DeepResearchService(
         llm_client=llm,
         market_client=market,
+        macro_client=macro,
         search_engine=search,
         scraper=scraper
     )

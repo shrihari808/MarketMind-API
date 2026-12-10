@@ -498,3 +498,103 @@ async def test_get_financial_summary_phase2_failure_and_timeout_preserves_phase1
     assert summary_to.returns_pct["1M"] is not None
     assert summary_to.annual_financials == []
 
+
+@pytest.mark.asyncio
+async def test_get_deep_fundamentals_symmetric_in_and_us(market_client):
+    await get_ttl_cache("deep_fundamentals").clear()
+
+    cols = [pd.Timestamp("2025-03-31"), pd.Timestamp("2024-03-31")]
+    inc_df = pd.DataFrame(
+        {
+            cols[0]: [1500.0, 750.0, 360.0, 420.0, 360.0, 20.0, 80.0, 260.0],
+            cols[1]: [1250.0, 580.0, 280.0, 330.0, 280.0, 22.0, 60.0, 200.0],
+        },
+        index=[
+            "Total Revenue",
+            "Gross Profit",
+            "Operating Income",
+            "EBITDA",
+            "EBIT",
+            "Interest Expense",
+            "Tax Provision",
+            "Net Income",
+        ],
+    )
+    bs_df = pd.DataFrame(
+        {
+            cols[0]: [2000.0, 700.0, 1300.0, 400.0, 250.0, -150.0, 900.0, 400.0, 1150.0, 100.0],
+            cols[1]: [1950.0, 750.0, 1200.0, 300.0, 320.0, 20.0, 760.0, 420.0, 1220.0, 102.0],
+        },
+        index=[
+            "Total Assets",
+            "Total Liabilities Net Minority Interest",
+            "Stockholders Equity",
+            "Cash And Cash Equivalents",
+            "Total Debt",
+            "Net Debt",
+            "Current Assets",
+            "Current Liabilities",
+            "Invested Capital",
+            "Ordinary Shares Number",
+        ],
+    )
+    cf_df = pd.DataFrame(
+        {
+            cols[0]: [340.0, -60.0, 280.0, -50.0],
+            cols[1]: [270.0, -55.0, 215.0, -45.0],
+        },
+        index=[
+            "Operating Cash Flow",
+            "Capital Expenditure",
+            "Free Cash Flow",
+            "Cash Dividends Paid",
+        ],
+    )
+    rec_df = pd.DataFrame(
+        [{"period": "0m", "strongBuy": 7, "buy": 17, "hold": 3, "sell": 0, "strongSell": 0}]
+    )
+    holders_df = pd.DataFrame(
+        {"Value": [0.5186, 0.2850, 0.5921, 379.0]},
+        index=["insidersPercentHeld", "institutionsPercentHeld", "institutionsFloatPercentHeld", "institutionsCount"],
+    )
+
+    class DeepFakeTicker:
+        fast_info = SimpleNamespace(last_price=35.0, market_cap=3500, currency="INR")
+        info = {"shortName": "Sample Corp", "sector": "Technology", "industry": "IT Services", "beta": 0.9, "recommendationKey": "buy"}
+        income_stmt = inc_df
+        balance_sheet = bs_df
+        cashflow = cf_df
+        recommendations_summary = rec_df
+        analyst_price_targets = {"current": 35.0, "low": 30.0, "mean": 42.0, "median": 41.5, "high": 50.0}
+        major_holders = holders_df
+        calendar = {
+            "Earnings Date": [pd.Timestamp("2027-01-15").date()],
+            "Ex-Dividend Date": pd.Timestamp("2026-06-05").date(),
+            "Earnings Low": 2.4,
+            "Earnings Average": 2.6,
+            "Earnings High": 2.8,
+            "Revenue Average": 400.0,
+        }
+
+    with patch.object(yf_mod.yf, "Ticker", return_value=DeepFakeTicker()):
+        deep = await market_client.get_deep_fundamentals("TCS.NS", risk_free_rate=0.0738)
+
+    assert deep is not None
+    assert deep.ticker == "TCS.NS"
+    assert len(deep.annual_income) == 2
+    assert len(deep.annual_balance_sheet) == 2
+    assert len(deep.annual_cash_flow) == 2
+    assert deep.analyst_consensus is not None
+    assert deep.analyst_consensus.total_analysts == 27
+    assert deep.analyst_consensus.implied_upside_pct == 20.0
+    assert deep.ownership is not None
+    assert deep.ownership.insiders_percent == pytest.approx(51.86, abs=0.01)
+    assert deep.ownership.institutions_count == 379
+    assert deep.earnings_schedule is not None
+    assert deep.earnings_schedule.next_earnings_date == "2027-01-15"
+    assert deep.valuation is not None
+    assert deep.valuation.piotroski_score == 9
+    assert deep.valuation.dcf_applicable is True
+    assert deep.valuation.dcf_assumptions["risk_free_rate_pct"] == 7.38
+
+

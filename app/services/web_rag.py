@@ -15,10 +15,11 @@ from app.core.chunking import chunk_text_structural
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.domain.interfaces.llm import LLMClient
+from app.domain.interfaces.macro import MacroDataClient
 from app.domain.interfaces.market import MarketDataClient
 from app.domain.interfaces.scraper import WebScraper
 from app.domain.interfaces.search import SearchEngine
-from app.domain.schemas.market import StockFinancialSummary, StockQuote
+from app.domain.schemas.market import MacroSnapshot, StockFinancialSummary, StockQuote
 from app.domain.schemas.rag import (
     QueryAnalysisResult,
     RAGQueryRequest,
@@ -30,6 +31,7 @@ from app.domain.schemas.rag import (
     SSEMessage,
 )
 from app.infrastructure.llm.gemini import GeminiLLMClient
+from app.infrastructure.macro.fred_client import FREDMacroClient
 from app.infrastructure.market.yfinance_client import YFinanceMarketClient
 from app.infrastructure.scrapers.web_scraper import TrafilaturaWebScraper
 from app.infrastructure.search.factory import SearchEngineFactory
@@ -50,6 +52,7 @@ class WebRAGService:
         search_engine: Optional[SearchEngine] = None,
         scraper: Optional[WebScraper] = None,
         market_client: Optional[MarketDataClient] = None,
+        macro_client: Optional[MacroDataClient] = None,
         vector_store: Optional[LanceVectorStore] = _UNSET,  # type: ignore[assignment]
         use_hybrid_reranker: bool = False,
         query_analyzer_llm_client: Optional[LLMClient] = None,
@@ -59,6 +62,7 @@ class WebRAGService:
         self.search_engine = search_engine or SearchEngineFactory.get_search_engine()
         self.scraper = scraper or TrafilaturaWebScraper(timeout_seconds=settings.SCRAPER_TIMEOUT_SECONDS)
         self.market = market_client or YFinanceMarketClient()
+        self.macro = macro_client if macro_client is not None else FREDMacroClient()
         self.vector_store = LanceVectorStore(llm_client=self.llm) if vector_store is _UNSET else vector_store
 
         if query_analyzer_llm_client is not None:
@@ -347,6 +351,78 @@ class WebRAGService:
                         f"{cls._format_large_number(row.operating_income, curr)} | "
                         f"{cls._format_large_number(row.net_income, curr)} |"
                     )
+
+            if summary.annual_balance_sheet:
+                lines.append("")
+                lines.append(f"#### Annual Balance Sheet ({curr}, recent fiscal years)")
+                lines.append("| Fiscal Period | Total Assets | Cash & Equiv | Total Debt | Net Debt | Equity |")
+                lines.append("| --- | --- | --- | --- | --- | --- |")
+                for row in summary.annual_balance_sheet[:3]:
+                    lines.append(
+                        f"| {row.period} | {cls._format_large_number(row.total_assets, curr)} | "
+                        f"{cls._format_large_number(row.cash_and_equivalents, curr)} | "
+                        f"{cls._format_large_number(row.total_debt, curr)} | "
+                        f"{cls._format_large_number(row.net_debt, curr)} | "
+                        f"{cls._format_large_number(row.stockholders_equity, curr)} |"
+                    )
+
+            if summary.annual_cash_flow:
+                lines.append("")
+                lines.append(f"#### Annual Cash Flow ({curr}, recent fiscal years)")
+                lines.append("| Fiscal Period | Operating CF | CapEx | Free Cash Flow | Dividends |")
+                lines.append("| --- | --- | --- | --- | --- |")
+                for row in summary.annual_cash_flow[:3]:
+                    lines.append(
+                        f"| {row.period} | {cls._format_large_number(row.operating_cash_flow, curr)} | "
+                        f"{cls._format_large_number(row.capital_expenditure, curr)} | "
+                        f"{cls._format_large_number(row.free_cash_flow, curr)} | "
+                        f"{cls._format_large_number(row.dividends_paid, curr)} |"
+                    )
+
+            if summary.valuation:
+                v = summary.valuation
+                v_bits = []
+                if v.roic is not None:
+                    v_bits.append(f"ROIC: {v.roic * 100:.2f}%")
+                if v.ev_to_ebitda is not None:
+                    v_bits.append(f"EV/EBITDA: {v.ev_to_ebitda:.2f}x")
+                if v.fcf_yield is not None:
+                    v_bits.append(f"FCF Yield: {v.fcf_yield * 100:.2f}%")
+                if v.net_debt_to_ebitda is not None:
+                    v_bits.append(f"Net Debt/EBITDA: {v.net_debt_to_ebitda:.2f}x")
+                if v.piotroski_score is not None and v.piotroski_max_score > 0:
+                    v_bits.append(f"Piotroski F-Score: {v.piotroski_score}/{v.piotroski_max_score}")
+                if v.dcf_applicable and v.dcf_intrinsic_value is not None:
+                    up = f" ({v.dcf_upside_pct:+.1f}%)" if v.dcf_upside_pct is not None else ""
+                    v_bits.append(f"DCF Fair Value: {curr} {v.dcf_intrinsic_value:.2f}{up}")
+                if v_bits:
+                    lines.append(f"- Quantitative Valuation: {' | '.join(v_bits)}")
+
+            if summary.analyst_consensus:
+                ac = summary.analyst_consensus
+                ac_bits = []
+                if ac.total_analysts > 0:
+                    ac_bits.append(f"SB:{ac.strong_buy}/B:{ac.buy}/H:{ac.hold}/S:{ac.sell}/SS:{ac.strong_sell}")
+                if ac.target_mean is not None:
+                    up = f" ({ac.implied_upside_pct:+.1f}%)" if ac.implied_upside_pct is not None else ""
+                    ac_bits.append(f"Mean Target: {curr} {ac.target_mean:.2f}{up}")
+                if ac_bits:
+                    lines.append(f"- Analyst Consensus: {' | '.join(ac_bits)}")
+
+            if summary.ownership:
+                ow = summary.ownership
+                ow_bits = []
+                if ow.insiders_percent is not None:
+                    ow_bits.append(f"Insiders/Promoters: {ow.insiders_percent:.2f}%")
+                if ow.institutions_percent is not None:
+                    ow_bits.append(f"Institutions: {ow.institutions_percent:.2f}%")
+                if ow_bits:
+                    lines.append(f"- Ownership: {' | '.join(ow_bits)}")
+
+            if summary.earnings_schedule and summary.earnings_schedule.next_earnings_date:
+                es = summary.earnings_schedule
+                eps_part = f" | Est. EPS: {curr} {es.eps_estimate_avg:.2f}" if es.eps_estimate_avg is not None else ""
+                lines.append(f"- Next Earnings Date: {es.next_earnings_date}{eps_part}")
 
             return "\n".join(lines)
 
@@ -833,6 +909,29 @@ class WebRAGService:
         if tickers and self.vector_store and hasattr(self.vector_store, "query_filings"):
             vault_task = asyncio.create_task(_fetch_vault_passages())
 
+        macro_keywords = (
+            "inflation", "cpi", "gdp", "interest rate", "repo rate", "fed", "rbi",
+            "treasury", "bond yield", "yield curve", "usd/inr", "rupee", "macro", "rate cut", "rate hike",
+        )
+        should_fetch_macro = (
+            self.macro is not None
+            and (
+                query_intent == "macro"
+                or any(kw in effective_query.lower() for kw in macro_keywords)
+            )
+        )
+
+        async def _fetch_macro_snapshot() -> Optional[MacroSnapshot]:
+            if self.macro is None:
+                return None
+            try:
+                return await self.macro.get_macro_snapshot(request.country)
+            except Exception as exc:
+                logger.warning(f"[WebRAGService] Non-fatal FRED macro fetch error: {exc}")
+                return None
+
+        macro_task = asyncio.create_task(_fetch_macro_snapshot()) if should_fetch_macro else None
+
         # Step 2.5: Check LanceDB Semantic News Cache
         cached_passages: List[PassageChunk] = []
         is_cache_hit = False
@@ -1174,6 +1273,14 @@ class WebRAGService:
             except Exception as e:
                 logger.warning(f"[WebRAGService] Filings vault task await failed: {e}")
 
+        macro_block: Optional[str] = None
+        if macro_task:
+            try:
+                macro_snap = await macro_task
+                macro_block = FREDMacroClient.format_macro_context(macro_snap)
+            except Exception as e:
+                logger.warning(f"[WebRAGService] Macro snapshot task await failed: {e}")
+
         # Step 6: Contiguous 1..K Citation Finalization & Post-Rerank SSE Emissions
         final_sources, selected_passages = self._finalize_citations_and_passages(selected_passages)
         timings.passages_selected = len(selected_passages)
@@ -1206,6 +1313,8 @@ class WebRAGService:
 
         # Step 7: Construct Grounded Financial Prompt
         context_parts: List[str] = list(market_blocks)
+        if macro_block:
+            context_parts.append(macro_block)
 
         for vp in vault_passages:
             v_title = vp.get("title") or "Corporate Filing"
@@ -1234,9 +1343,10 @@ class WebRAGService:
             "into clear, rigorous, objective insights.\n\n"
             "STRICT CITATION & GROUNDING RULES:\n"
             "1. Every factual claim, number, date, or assertion MUST be supported by a citation tag: cite [Market Data] "
-            "directly for structured prices, multi-horizon returns, fundamentals, and income statement figures, cite [Filing Vault] "
-            "when referencing uploaded corporate filings or annual/quarterly report excerpts, and cite "
-            "web source indices such as [1], [2], or [1, 3] alongside [Market Data] and [Filing Vault] when combining quantitative data "
+            "directly for structured prices, multi-horizon returns, fundamentals, statements, valuation, and analyst/ownership figures, "
+            "cite [Macro Data] for official FRED macroeconomic indicators (policy rates, 10Y bond yields, CPI, GDP, FX/curve), "
+            "cite [Filing Vault] when referencing uploaded corporate filings or annual/quarterly report excerpts, and cite "
+            "web source indices such as [1], [2], or [1, 3] alongside [Market Data], [Macro Data], and [Filing Vault] when combining quantitative data "
             "with news/qualitative drivers.\n"
             "2. Lead directly with concrete quantitative trends, multi-year financial trajectory, and key drivers present in "
             "[Market Data], [Filing Vault], and retrieved sources—do NOT open with defensive disclaimers about missing data.\n"

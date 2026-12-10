@@ -43,6 +43,7 @@ async def health_check(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
         "version": "2.0.0",
         "database": db_status,
         "search_provider": settings.SEARCH_PROVIDER,
+        "macro_provider": "fred" if settings.FRED_API_KEY else "disabled",
         "gemini_model": settings.GEMINI_MODEL,
         "gemini_query_analyzer_model": settings.GEMINI_QUERY_ANALYZER_MODEL,
         "gemini_thinking_level": settings.GEMINI_THINKING_LEVEL,

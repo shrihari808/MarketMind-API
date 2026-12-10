@@ -159,6 +159,24 @@ class Settings(BaseSettings):
     DASHBOARD_ENABLED: bool = Field(default=True, description="Enable or disable market dashboard services")
     DASHBOARD_CACHE_TTL_HOURS: float = Field(default=1.0, description="Dashboard cache TTL in hours (e.g. 0.25, 1.0, 4.0)")
 
+    # FRED Macroeconomic Data API & Deep Fundamentals Configuration
+    FRED_API_KEY: Optional[str] = Field(
+        default=None,
+        description="Federal Reserve Economic Data (FRED) API Key for symmetric IN/US macro data"
+    )
+    FRED_TIMEOUT_SECONDS: float = Field(
+        default=5.0,
+        description="Per-request HTTP timeout (seconds) for FRED API calls"
+    )
+    FRED_CACHE_TTL_HOURS: float = Field(
+        default=6.0,
+        description="Persistent DB cache TTL (hours) for country macro snapshots"
+    )
+    DEEP_FUNDAMENTALS_CACHE_TTL_SECONDS: int = Field(
+        default=21600,
+        description="TTL (seconds) for cached deep yfinance fundamentals & valuation (6 hours)"
+    )
+
     # Deep Equity Research Configuration
     RESEARCH_SECTION_BY_SECTION: bool = Field(
         default=False,

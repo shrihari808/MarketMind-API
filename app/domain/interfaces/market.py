@@ -11,6 +11,7 @@ from app.domain.schemas.market import (
     StockMover,
     StockFundamentals,
     StockFinancialSummary,
+    StockDeepFundamentals,
 )
 
 
@@ -49,4 +50,10 @@ class MarketDataClient(ABC):
 
     async def get_financial_summary(self, ticker: str) -> Optional[StockFinancialSummary]:
         """Retrieves structured quote, multi-horizon price returns, fundamentals, and income statement tables."""
+        return None
+
+    async def get_deep_fundamentals(
+        self, ticker: str, risk_free_rate: Optional[float] = None
+    ) -> Optional[StockDeepFundamentals]:
+        """Retrieves 4Y 3-statement financials, analyst consensus, ownership, earnings calendar, and computed valuation."""
         return None

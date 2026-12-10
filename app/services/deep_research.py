@@ -11,12 +11,19 @@ import re
 from typing import Optional, List, Dict
 from app.core.logging import logger
 from app.domain.interfaces.llm import LLMClient
+from app.domain.interfaces.macro import MacroDataClient
 from app.domain.interfaces.market import MarketDataClient
 from app.domain.interfaces.scraper import WebScraper
 from app.domain.interfaces.search import SearchEngine
-from app.domain.schemas.market import StockFundamentals, StockQuote
+from app.domain.schemas.market import (
+    MacroSnapshot,
+    StockDeepFundamentals,
+    StockFundamentals,
+    StockQuote,
+)
 from app.domain.schemas.rag import DeepResearchResult, SourceCitation
 from app.infrastructure.llm.gemini import GeminiLLMClient
+from app.infrastructure.macro.fred_client import FREDMacroClient
 from app.infrastructure.market.yfinance_client import YFinanceMarketClient
 from app.infrastructure.scrapers.web_scraper import TrafilaturaWebScraper
 from app.infrastructure.search.factory import SearchEngineFactory
@@ -42,10 +49,12 @@ class DeepResearchService:
         llm_client: Optional[LLMClient] = None,
         market_client: Optional[MarketDataClient] = None,
         search_engine: Optional[SearchEngine] = None,
-        scraper: Optional[WebScraper] = None
+        scraper: Optional[WebScraper] = None,
+        macro_client: Optional[MacroDataClient] = None,
     ):
         self.llm = llm_client or GeminiLLMClient()
         self.market = market_client or YFinanceMarketClient()
+        self.macro = macro_client if macro_client is not None else FREDMacroClient()
         self.search_engine = search_engine or SearchEngineFactory.get_search_engine()
         self.scraper = scraper or TrafilaturaWebScraper(timeout_seconds=8)
 
@@ -73,11 +82,48 @@ class DeepResearchService:
         ticker = await self.market.resolve_ticker(company_or_ticker) or company_or_ticker
         logger.info(f"[DeepResearchService] Resolved ticker symbol: '{company_or_ticker}' -> '{ticker}'")
 
-        # Step 2: Fetch Fundamentals & Market Quote in Parallel
-        logger.info(f"[DeepResearchService] Concurrently fetching fundamentals and real-time quote for '{ticker}'...")
+        # Step 2: Fetch Fundamentals, Market Quote, FRED Macro Snapshot & Deep 3-Statement Valuation in Parallel
+        ticker_country = "IN" if (ticker.upper().endswith(".NS") or ticker.upper().endswith(".BO")) else (
+            country.upper() if country.upper() in ("IN", "US") else "US"
+        )
+        logger.info(
+            f"[DeepResearchService] Concurrently fetching quote, fundamentals, deep valuation, "
+            f"and macro backdrop ({ticker_country}) for '{ticker}'..."
+        )
+
+        async def _safe_macro() -> Optional[MacroSnapshot]:
+            if self.macro is None:
+                return None
+            try:
+                return await self.macro.get_macro_snapshot(ticker_country)
+            except Exception as exc:
+                logger.debug(f"[DeepResearchService] Non-fatal macro fetch error: {exc}")
+                return None
+
+        async def _safe_deep(rf: Optional[float]) -> Optional[StockDeepFundamentals]:
+            if not hasattr(self.market, "get_deep_fundamentals"):
+                return None
+            try:
+                return await self.market.get_deep_fundamentals(ticker, risk_free_rate=rf)
+            except Exception as exc:
+                logger.debug(f"[DeepResearchService] Non-fatal deep fundamentals fetch error: {exc}")
+                return None
+
         fundamentals_task = self.market.get_fundamentals(ticker)
         quote_task = self.market.get_quote(ticker)
-        fundamentals, quote = await asyncio.gather(fundamentals_task, quote_task)
+        macro_task = _safe_macro()
+        fundamentals, quote, macro_snapshot = await asyncio.gather(
+            fundamentals_task, quote_task, macro_task
+        )
+
+        rf_rate: Optional[float] = None
+        if macro_snapshot:
+            for ind in macro_snapshot.indicators:
+                if ind.key == "bond_yield_10y" and ind.value > 0:
+                    rf_rate = round(ind.value / 100.0, 4)
+                    break
+
+        deep_fundamentals = await _safe_deep(rf_rate)
 
         company_name = (
             (fundamentals.company_name if fundamentals else None)
@@ -138,8 +184,15 @@ class DeepResearchService:
         web_context_text = "\n\n---\n\n".join(extracted_contexts)
         logger.debug(f"[DeepResearchService] Web intelligence context compiled ({len(web_context_text):,} chars).")
 
-        # Step 5: Format Financial Fundamentals Context
-        fundamentals_context = self._format_fundamentals_context(company_name, ticker, quote, fundamentals)
+        # Step 5: Format Financial Fundamentals, 4Y Tables, Quantitative Valuation & Macro Context
+        fundamentals_context = self._format_fundamentals_context(
+            company_name,
+            ticker,
+            quote,
+            fundamentals,
+            deep=deep_fundamentals,
+            macro=macro_snapshot,
+        )
 
         # Step 6: Generate Research Report (Modular Sections vs Single Pass)
         if use_sectional:
@@ -297,14 +350,40 @@ Focus solely on providing exhaustive, deeply researched content for this section
         combined_report = f"# Equity Research Report: {company_name} ({ticker})\n\n" + "\n\n".join(generated_sections)
         return combined_report
 
+    @staticmethod
+    def _fmt_num(val: Optional[float], curr: str) -> str:
+        if val is None:
+            return "N/A"
+        c = (curr or "USD").upper()
+        if c == "INR":
+            if abs(val) >= 1e7:
+                return f"INR {val / 1e7:,.2f} Cr"
+            if abs(val) >= 1e5:
+                return f"INR {val / 1e5:,.2f} L"
+            return f"INR {val:,.2f}"
+        if abs(val) >= 1e12:
+            return f"{c} {val / 1e12:,.2f}T"
+        if abs(val) >= 1e9:
+            return f"{c} {val / 1e9:,.2f}B"
+        if abs(val) >= 1e6:
+            return f"{c} {val / 1e6:,.2f}M"
+        return f"{c} {val:,.2f}"
+
     def _format_fundamentals_context(
         self,
         name: str,
         ticker: str,
         quote: Optional[StockQuote],
-        f: Optional[StockFundamentals]
+        f: Optional[StockFundamentals],
+        deep: Optional[StockDeepFundamentals] = None,
+        macro: Optional[MacroSnapshot] = None,
     ) -> str:
-        """Formats quote and balance sheet metrics for the LLM prompt."""
+        """Formats quote, 4Y 3-statement tables, quantitative valuation, consensus, and macro context."""
+        curr = (
+            (quote.currency if quote else None)
+            or (deep.currency if deep else None)
+            or ("INR" if (ticker.upper().endswith(".NS") or ticker.upper().endswith(".BO")) else "USD")
+        )
         lines = [f"### Fundamental Financial Data for {name} ({ticker}):"]
         if quote:
             lines.append(f"- Current Stock Price: {quote.currency} {quote.current_price:.2f} ({quote.change:+.2f} / {quote.change_percent:+.2f}%)")
@@ -313,17 +392,135 @@ Focus solely on providing exhaustive, deeply researched content for this section
 
         if f:
             lines.append(f"- Sector: {f.sector or 'N/A'} | Industry: {f.industry or 'N/A'}")
-            lines.append(f"- Market Cap: {f.market_cap or 'N/A'}")
-            lines.append(f"- Trailing P/E Ratio: {f.pe_ratio or 'N/A'}")
-            lines.append(f"- Price-to-Book (P/B): {f.pb_ratio or 'N/A'}")
-            lines.append(f"- Trailing EPS: {f.eps or 'N/A'}")
-            lines.append(f"- Return on Equity (ROE): {f.roe or 'N/A'}")
+            lines.append(f"- Market Cap: {self._fmt_num(f.market_cap, curr) if f.market_cap else 'N/A'}")
+            lines.append(f"- Trailing P/E Ratio: {f.pe_ratio or 'N/A'} | Price-to-Book (P/B): {f.pb_ratio or 'N/A'}")
+            lines.append(f"- Trailing EPS: {f.eps or 'N/A'} | Return on Equity (ROE): {f'{f.roe * 100:.2f}%' if f.roe is not None else 'N/A'}")
             lines.append(f"- Debt-to-Equity Ratio: {f.debt_to_equity or 'N/A'}")
-            lines.append(f"- Total Revenue: {f.revenue or 'N/A'}")
-            lines.append(f"- Net Income: {f.net_income or 'N/A'}")
-            lines.append(f"- Free Cash Flow: {f.free_cash_flow or 'N/A'}")
+            lines.append(f"- Total Revenue: {self._fmt_num(f.revenue, curr) if f.revenue else 'N/A'} | Net Income: {self._fmt_num(f.net_income, curr) if f.net_income else 'N/A'} | Free Cash Flow: {self._fmt_num(f.free_cash_flow, curr) if f.free_cash_flow else 'N/A'}")
             if f.financials:
-                lines.append(f"- Margins: Operating {f.financials.get('operating_margins')}, Profit {f.financials.get('profit_margins')}")
+                lines.append(f"- Margins: Gross {f.financials.get('gross_margins')}, Operating {f.financials.get('operating_margins')}, Profit {f.financials.get('profit_margins')}")
+
+        if deep:
+            if deep.valuation:
+                v = deep.valuation
+                lines.append("\n### Quantitative Valuation & Accounting Quality (Computed):")
+                ratio_parts = []
+                if v.roic is not None:
+                    ratio_parts.append(f"ROIC: {v.roic * 100:.2f}%")
+                if v.ev_to_ebitda is not None:
+                    ratio_parts.append(f"EV/EBITDA: {v.ev_to_ebitda:.2f}x")
+                if v.fcf_yield is not None:
+                    ratio_parts.append(f"FCF Yield: {v.fcf_yield * 100:.2f}%")
+                if v.net_debt_to_ebitda is not None:
+                    ratio_parts.append(f"Net Debt/EBITDA: {v.net_debt_to_ebitda:.2f}x")
+                if v.interest_coverage is not None:
+                    ratio_parts.append(f"Interest Coverage: {v.interest_coverage:.2f}x")
+                if v.current_ratio is not None:
+                    ratio_parts.append(f"Current Ratio: {v.current_ratio:.2f}x")
+                if v.revenue_cagr_3y is not None:
+                    ratio_parts.append(f"Revenue CAGR: {v.revenue_cagr_3y * 100:+.2f}%")
+                if v.fcf_cagr_3y is not None:
+                    ratio_parts.append(f"FCF CAGR: {v.fcf_cagr_3y * 100:+.2f}%")
+                if ratio_parts:
+                    lines.append("- Derived Multiples & Growth: " + " | ".join(ratio_parts))
+                if v.piotroski_score is not None and v.piotroski_max_score > 0:
+                    lines.append(f"- Piotroski F-Score: {v.piotroski_score}/{v.piotroski_max_score}")
+                if v.dcf_applicable and v.dcf_intrinsic_value is not None:
+                    upside = f" ({v.dcf_upside_pct:+.2f}% implied)" if v.dcf_upside_pct is not None else ""
+                    a = v.dcf_assumptions
+                    lines.append(
+                        f"- 2-Stage DCF Intrinsic Value: {curr} {v.dcf_intrinsic_value:.2f}{upside} "
+                        f"[Rf={a.get('risk_free_rate_pct')}% ({a.get('risk_free_source')}), "
+                        f"WACC={a.get('wacc_pct')}%, Stage1 g={a.get('stage1_growth_pct')}%, "
+                        f"Terminal g={a.get('terminal_growth_pct')}%]"
+                    )
+                elif v.sector_note:
+                    lines.append(f"- DCF Valuation Note: {v.sector_note}")
+
+            if deep.analyst_consensus:
+                ac = deep.analyst_consensus
+                target_bits = []
+                if ac.target_low is not None:
+                    target_bits.append(f"Low {curr} {ac.target_low:.2f}")
+                if ac.target_mean is not None:
+                    target_bits.append(f"Mean {curr} {ac.target_mean:.2f}")
+                if ac.target_high is not None:
+                    target_bits.append(f"High {curr} {ac.target_high:.2f}")
+                upside_str = f" ({ac.implied_upside_pct:+.2f}% vs current)" if ac.implied_upside_pct is not None else ""
+                ratings_str = (
+                    f"Strong Buy {ac.strong_buy} / Buy {ac.buy} / Hold {ac.hold} / Sell {ac.sell} / Strong Sell {ac.strong_sell}"
+                    if ac.total_analysts > 0
+                    else (ac.recommendation_key or "N/A")
+                )
+                lines.append(
+                    f"- Analyst Consensus ({ac.total_analysts} analysts): {ratings_str}"
+                    + (f" | Targets: {', '.join(target_bits)}{upside_str}" if target_bits else "")
+                )
+
+            if deep.ownership:
+                ow = deep.ownership
+                own_bits = []
+                if ow.insiders_percent is not None:
+                    own_bits.append(f"Insiders/Promoters: {ow.insiders_percent:.2f}%")
+                if ow.institutions_percent is not None:
+                    own_bits.append(f"Institutions: {ow.institutions_percent:.2f}%")
+                if ow.institutions_count is not None:
+                    own_bits.append(f"Institutional Holders: {ow.institutions_count}")
+                if own_bits:
+                    lines.append("- Ownership Structure: " + " | ".join(own_bits))
+
+            if deep.earnings_schedule:
+                es = deep.earnings_schedule
+                sched_bits = []
+                if es.next_earnings_date:
+                    sched_bits.append(f"Next Earnings: {es.next_earnings_date}")
+                if es.eps_estimate_avg is not None:
+                    sched_bits.append(f"Consensus EPS: {curr} {es.eps_estimate_avg:.2f}")
+                if es.revenue_estimate_avg is not None:
+                    sched_bits.append(f"Consensus Revenue: {self._fmt_num(es.revenue_estimate_avg, curr)}")
+                if es.ex_dividend_date:
+                    sched_bits.append(f"Ex-Dividend: {es.ex_dividend_date}")
+                if sched_bits:
+                    lines.append("- Upcoming Calendar: " + " | ".join(sched_bits))
+
+            if deep.annual_income:
+                lines.append(f"\n#### Annual Income Statement ({curr}):")
+                lines.append("| Period | Revenue | Operating Income | EBITDA | Net Income |")
+                lines.append("| --- | --- | --- | --- | --- |")
+                for row in deep.annual_income[:4]:
+                    lines.append(
+                        f"| {row.period} | {self._fmt_num(row.revenue, curr)} | "
+                        f"{self._fmt_num(row.operating_income, curr)} | "
+                        f"{self._fmt_num(row.ebitda, curr)} | {self._fmt_num(row.net_income, curr)} |"
+                    )
+
+            if deep.annual_balance_sheet:
+                lines.append(f"\n#### Annual Balance Sheet ({curr}):")
+                lines.append("| Period | Total Assets | Cash & Equiv | Total Debt | Net Debt | Stockholders Equity |")
+                lines.append("| --- | --- | --- | --- | --- | --- |")
+                for row in deep.annual_balance_sheet[:4]:
+                    lines.append(
+                        f"| {row.period} | {self._fmt_num(row.total_assets, curr)} | "
+                        f"{self._fmt_num(row.cash_and_equivalents, curr)} | "
+                        f"{self._fmt_num(row.total_debt, curr)} | {self._fmt_num(row.net_debt, curr)} | "
+                        f"{self._fmt_num(row.stockholders_equity, curr)} |"
+                    )
+
+            if deep.annual_cash_flow:
+                lines.append(f"\n#### Annual Cash Flow Statement ({curr}):")
+                lines.append("| Period | Operating CF | CapEx | Free Cash Flow | Dividends Paid |")
+                lines.append("| --- | --- | --- | --- | --- |")
+                for row in deep.annual_cash_flow[:4]:
+                    lines.append(
+                        f"| {row.period} | {self._fmt_num(row.operating_cash_flow, curr)} | "
+                        f"{self._fmt_num(row.capital_expenditure, curr)} | "
+                        f"{self._fmt_num(row.free_cash_flow, curr)} | {self._fmt_num(row.dividends_paid, curr)} |"
+                    )
+
+        macro_block = FREDMacroClient.format_macro_context(macro)
+        if macro_block:
+            lines.append("\n" + macro_block)
+
         return "\n".join(lines)
 
     @staticmethod

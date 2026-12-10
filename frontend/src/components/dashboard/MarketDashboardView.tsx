@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { startTransition, useEffect, useMemo, useState } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -18,9 +18,13 @@ import {
   ResponsiveContainer,
   Cell,
 } from 'recharts';
-import { MarketDashboardResponse, StockQuote } from '../../types/api';
+import { MacroIndicator, MarketDashboardResponse, StockQuote } from '../../types/api';
+import { api } from '../../lib/api';
 import { formatCurrency, formatPercent, formatCompactNumber } from '../../lib/utils';
 import { CountryFlag } from '../common/CountryFlag';
+import { MacroPulseStrip } from './MacroPulseStrip';
+
+const macroCache = new Map<string, MacroIndicator[]>();
 
 interface MarketDashboardViewProps {
   country: 'IN' | 'US';
@@ -43,6 +47,55 @@ export const MarketDashboardView: React.FC<MarketDashboardViewProps> = ({
     () => (dashboardData?.indices || []).filter((idx) => (idx.price ?? 0) > 0),
     [dashboardData]
   );
+
+  // Lazy fallback for older cached dashboard snapshots that pre-date macro_indicators
+  const snapshotMacros = dashboardData?.macro_indicators;
+  const hasSnapshotMacros = Array.isArray(snapshotMacros) && snapshotMacros.length > 0;
+  const [fetchedMacros, setFetchedMacros] = useState<{
+    country: string;
+    indicators: MacroIndicator[];
+  } | null>(null);
+
+  useEffect(() => {
+    if (hasSnapshotMacros) {
+      macroCache.set(country, snapshotMacros);
+      return;
+    }
+
+    if (macroCache.has(country)) {
+      return;
+    }
+
+    const controller = new AbortController();
+    api
+      .getMacroPulse(country, false, undefined, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const list = Array.isArray(res.indicators) ? res.indicators : [];
+        macroCache.set(country, list);
+        startTransition(() => {
+          setFetchedMacros({ country, indicators: list });
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          startTransition(() => {
+            setFetchedMacros({ country, indicators: [] });
+          });
+        }
+      });
+
+    return () => controller.abort();
+  }, [country, hasSnapshotMacros, snapshotMacros]);
+
+  const cachedCountryMacros = macroCache.get(country);
+  const macroIndicators = hasSnapshotMacros
+    ? snapshotMacros
+    : fetchedMacros?.country === country
+      ? fetchedMacros.indicators
+      : cachedCountryMacros ?? [];
+  const isMacroLoading =
+    !hasSnapshotMacros && cachedCountryMacros === undefined && fetchedMacros?.country !== country;
 
   const gainers = useMemo(() => (dashboardData?.gainers || []).slice(0, 5), [dashboardData]);
   const losers = useMemo(() => (dashboardData?.losers || []).slice(0, 5), [dashboardData]);
@@ -226,6 +279,14 @@ export const MarketDashboardView: React.FC<MarketDashboardViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* 2.5 Symmetric FRED Macroeconomic Pulse Strip (IN & US Parity) */}
+      <MacroPulseStrip
+        country={country}
+        indicators={macroIndicators}
+        isLoading={isLoading || isMacroLoading}
+        onAskFollowUp={onAskFollowUp}
+      />
 
       {/* 3. AI Macro Brief Card with Subtle Ambient Violet Glow & Follow-up Action */}
       <div className="rounded-xl bg-terminal-panel ambient-violet-card border border-white/[0.08] p-5 sm:p-6 shadow-panel">
